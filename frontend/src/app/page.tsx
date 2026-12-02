@@ -26,6 +26,7 @@ export default function Home() {
   const [deletedModels, setDeletedModels] = useState<string[]>([]);
   const [failedModel, setFailedModel] = useState<string | null>(null);
   const [isModelNotFoundError, setIsModelNotFoundError] = useState(false);
+  const [connectionErrorDetail, setConnectionErrorDetail] = useState<string | null>(null);
   
   useEffect(() => {
     // 1. Load deleted models from localStorage & backend
@@ -275,6 +276,7 @@ export default function Home() {
     setIsAiCallActive(false);
     setFailedModel(null);
     setIsModelNotFoundError(false);
+    setConnectionErrorDetail(null);
 
     try {
       const res = await fetch("/api/analyze", {
@@ -301,9 +303,23 @@ export default function Home() {
         return;
       }
 
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        setConnectionErrorDetail(
+          errText ? `Backend returned HTTP ${res.status}: ${errText.slice(0, 180)}` : `Backend returned HTTP ${res.status}`
+        );
+        setStatus("error");
+        return;
+      }
+
       localStorage.setItem("steward_access_code", accessCode);
 
       const data = await res.json();
+      if (!data?.job_id) {
+        setConnectionErrorDetail("Invalid response from analysis engine (missing job ID).");
+        setStatus("error");
+        return;
+      }
       setIsGeneratingReport(true);
       setStatus("running");
       setJobId(data.job_id);
@@ -319,6 +335,9 @@ export default function Home() {
     } catch (error) {
       console.error(error);
       setIsStartingAnalysis(false);
+      setConnectionErrorDetail(
+        error instanceof Error ? error.message : "Network error reaching analysis engine."
+      );
       setStatus("error");
     }
   };
@@ -1265,11 +1284,16 @@ export default function Home() {
               <p className="text-xs text-neutral-600 dark:text-neutral-400 max-w-md mx-auto">
                 {isModelNotFoundError
                   ? `The AI gateway could not find or run "${failedModel || aiModel}". You can permanently delete this model and retry right now with another model.`
-                  : (liveLogs ? "An error occurred during report generation. You can retry immediately with another model below." : "We couldn't connect to the Steward analysis engine. Please try again.")}
+                  : (liveLogs
+                      ? "An error occurred during report generation. You can retry immediately with another model below."
+                      : (connectionErrorDetail
+                          ? `We couldn't connect to the Steward analysis engine (${connectionErrorDetail}). Verify backend & tunnel connectivity and try again.`
+                          : "We couldn't connect to the Steward analysis engine. Please try again."))}
               </p>
             </div>
 
-            {/* Model Not Found Remediation Box */}
+            {/* Model Not Found / Job Failure Remediation Box (only shown when a backend job actually failed, not on connection/network errors) */}
+            {status === "failed" && (
             <div className="w-full bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200/80 dark:border-rose-900/40 rounded-xl p-3.5 space-y-3 text-left">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-neutral-700 dark:text-neutral-300">
@@ -1306,6 +1330,7 @@ export default function Home() {
                 </div>
               </div>
             </div>
+            )}
 
             {/* Retry CTA */}
             <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full">
