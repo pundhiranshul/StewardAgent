@@ -76,8 +76,8 @@ export default function Home() {
   const [accessCodeError, setAccessCodeError] = useState(false);
   const [isStartingAnalysis, setIsStartingAnalysis] = useState(false);
 
-  // Kaggle AI Credits state
-  const [kaggleCredits, setKaggleCredits] = useState<{
+  // AI Credits state
+  const [aiCredits, setAiCredits] = useState<{
     remaining: number;
     total: number;
     formatted: string;
@@ -91,22 +91,22 @@ export default function Home() {
   const [creditsConsumed, setCreditsConsumed] = useState<number | null>(null);
   const [formattedConsumed, setFormattedConsumed] = useState<string | null>(null);
 
-  const fetchKaggleCredits = async (codeToUse?: string) => {
+  const fetchAiCredits = async (codeToUse?: string) => {
     const code = codeToUse || accessCode;
     if (!code) return;
     setIsUpdatingCredits(true);
     try {
-      const res = await fetch("/api/kaggleCredits", {
+      const res = await fetch("/api/aiCredits", {
         headers: { "x-access-code": code }
       });
       if (res.ok) {
         const data = await res.json();
         if (data.success) {
-          setKaggleCredits(data);
+          setAiCredits(data);
         }
       }
     } catch (e) {
-      console.error("Failed to fetch Kaggle credits:", e);
+      console.error("Failed to fetch AI credits:", e);
     } finally {
       setIsUpdatingCredits(false);
     }
@@ -227,7 +227,7 @@ export default function Home() {
     setAccessCodeError(false);
 
     try {
-      const res = await fetch("/api/kaggleCredits", {
+      const res = await fetch("/api/aiCredits", {
         headers: { "x-access-code": accessCode }
       });
 
@@ -243,7 +243,7 @@ export default function Home() {
 
       const data = await res.json().catch(() => null);
       if (data && data.success) {
-        setKaggleCredits(data);
+        setAiCredits(data);
       }
 
       // Ensure model is not one of the deleted models
@@ -310,11 +310,11 @@ export default function Home() {
       setCreditsConsumed(null);
       setFormattedConsumed(null);
 
-      // Immediately show remaining Kaggle AI credits as soon as report generation is initiated
-      if (data.kaggle_credits && data.kaggle_credits.success) {
-        setKaggleCredits(data.kaggle_credits);
+      // Immediately show remaining AI credits as soon as report generation is initiated
+      if (data.ai_credits && data.ai_credits.success) {
+        setAiCredits(data.ai_credits);
       } else {
-        fetchKaggleCredits(accessCode);
+        fetchAiCredits(accessCode);
       }
     } catch (error) {
       console.error(error);
@@ -406,8 +406,8 @@ export default function Home() {
             setFormattedConsumed(data.formatted_consumed);
           }
           // Update remaining AI credits when report finishes or stops
-          fetchKaggleCredits(accessCode);
-          setTimeout(() => fetchKaggleCredits(accessCode), 1500);
+          fetchAiCredits(accessCode);
+          setTimeout(() => fetchAiCredits(accessCode), 1500);
         }
       } catch (error) {
         console.error(error);
@@ -429,8 +429,8 @@ export default function Home() {
       setStatus("completed");
       setIsAiCallActive(false);
       // Update remaining AI credits when stopped
-      fetchKaggleCredits(accessCode);
-      setTimeout(() => fetchKaggleCredits(accessCode), 1500);
+      fetchAiCredits(accessCode);
+      setTimeout(() => fetchAiCredits(accessCode), 1500);
     } catch (error) {
       console.error(error);
     }
@@ -441,7 +441,7 @@ export default function Home() {
     setJobId(null);
     setIsGeneratingReport(false);
     setIsAiCallActive(false);
-    setKaggleCredits(null);
+    setAiCredits(null);
     setCreditsConsumed(null);
     setFormattedConsumed(null);
     setFailedModel(null);
@@ -501,7 +501,7 @@ export default function Home() {
 
   const viewPastReport = async (reportJobId: string) => {
     setIsGeneratingReport(false);
-    setKaggleCredits(null);
+    setAiCredits(null);
     setCreditsConsumed(null);
     setFormattedConsumed(null);
     setIsAiCallActive(false);
@@ -894,14 +894,14 @@ export default function Home() {
             </>
           )}
 
-          {/* Kaggle AI Credits Pill: Shown ONLY on the report generation page after access code is verified */}
+          {/* AI Credits Pill: Shown ONLY on the report generation page after access code is verified */}
           {isGeneratingReport && (status === "running" || status === "completed") && (
             <div
               className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 bg-white/80 dark:bg-neutral-800/80 backdrop-blur-md border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs shadow-xs transition-all animate-in fade-in select-none"
               title={
-                kaggleCredits?.monthly
-                  ? `Daily Quota: $${kaggleCredits.daily?.remaining.toFixed(2)} / $${kaggleCredits.daily?.total.toFixed(2)} left\nMonthly Quota: $${kaggleCredits.monthly?.remaining.toFixed(2)} / $${kaggleCredits.monthly?.total.toFixed(2)} left`
-                  : "Remaining Kaggle AI Credits"
+                aiCredits?.monthly
+                  ? `Daily Quota: $${aiCredits.daily?.remaining.toFixed(2)} / $${aiCredits.daily?.total.toFixed(2)} left\nMonthly Quota: $${aiCredits.monthly?.remaining.toFixed(2)} / $${aiCredits.monthly?.total.toFixed(2)} left`
+                  : "Remaining AI Credits"
               }
             >
               <div className="flex items-center gap-1.5">
@@ -910,7 +910,7 @@ export default function Home() {
                   Remaining AI Credit:
                 </span>
                 <span className="font-mono font-bold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
-                  {kaggleCredits?.formatted || (kaggleCredits?.remaining !== undefined ? `$${kaggleCredits.remaining.toFixed(2)}` : "$10.00")}
+                  {aiCredits?.formatted || (aiCredits?.remaining !== undefined ? `$${aiCredits.remaining.toFixed(2)}` : "$10.00")}
                 </span>
               </div>
 
@@ -1242,14 +1242,14 @@ export default function Home() {
 
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-[11px] font-mono font-semibold">
-                {isModelNotFoundError ? "Model Not Found on Kaggle Proxy" : "Generation Error"}
+                {isModelNotFoundError ? "Model Not Found" : "Generation Error"}
               </div>
               <h3 className="text-xl font-bold text-neutral-900 dark:text-white">
-                {isModelNotFoundError ? "Kaggle Model Unavailable" : "Report Generation Halted"}
+                {isModelNotFoundError ? "Model Unavailable" : "Report Generation Halted"}
               </h3>
               <p className="text-xs text-neutral-600 dark:text-neutral-400 max-w-md mx-auto">
                 {isModelNotFoundError
-                  ? `Kaggle Model Proxy could not find or run "${failedModel || aiModel}". You can permanently delete this model and retry right now with another model.`
+                  ? `The AI gateway could not find or run "${failedModel || aiModel}". You can permanently delete this model and retry right now with another model.`
                   : (liveLogs ? "An error occurred during report generation. You can retry immediately with another model below." : "We couldn't connect to the Steward analysis engine. Please try again.")}
               </p>
             </div>
