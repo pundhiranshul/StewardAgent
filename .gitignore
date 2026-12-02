@@ -38,6 +38,7 @@ Thumbs.db
 
 # Scratch / Test files
 test_*.py
+!backend/tests/test_*.py
 test.css
 eval_*.py
 
