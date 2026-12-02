@@ -354,6 +354,19 @@ export default function Home() {
     }
   };
 
+  const handleRestoreModels = async () => {
+    setDeletedModels([]);
+    localStorage.removeItem("steward_deleted_models");
+    try {
+      fetch("/api/restoreModels", {
+        method: "POST",
+        headers: {
+          "x-access-code": accessCode,
+        },
+      }).catch(() => {});
+    } catch (e) {}
+  };
+
   useEffect(() => {
     let interval: NodeJS.Timeout;
     const checkStatus = async () => {
@@ -948,6 +961,7 @@ export default function Home() {
               onChange={handleModelChange}
               deletedModels={deletedModels}
               onDeleteModel={handleDeleteModel}
+              onRestoreModels={handleRestoreModels}
             />
           )}
           <ThemeToggle />
@@ -1122,6 +1136,7 @@ export default function Home() {
                       onChange={handleModelChange}
                       deletedModels={deletedModels}
                       onDeleteModel={handleDeleteModel}
+                      onRestoreModels={handleRestoreModels}
                     />
                   </div>
                 </div>
@@ -1286,6 +1301,7 @@ export default function Home() {
                     onChange={handleModelChange}
                     deletedModels={deletedModels}
                     onDeleteModel={handleDeleteModel}
+                    onRestoreModels={handleRestoreModels}
                   />
                 </div>
               </div>
