@@ -16,17 +16,18 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-      className="w-9 h-9 shrink-0 rounded-lg bg-white/80 dark:bg-neutral-900/80 hover:bg-neutral-100 dark:hover:bg-neutral-800/80 backdrop-blur-sm border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white transition-colors shadow-xs flex items-center justify-center cursor-pointer"
+      className="h-8 w-8 shrink-0 rounded-lg border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800/90 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-all flex items-center justify-center cursor-pointer"
+      title={mounted ? `Switch to ${resolvedTheme === "dark" ? "light" : "dark"} mode` : "Toggle theme"}
       aria-label="Toggle theme"
     >
       {mounted ? (
         resolvedTheme === "dark" ? (
-          <Sun className="h-4 w-4 text-amber-400" />
+          <Sun className="h-3.5 w-3.5 text-zinc-300" />
         ) : (
-          <Moon className="h-4 w-4 text-neutral-700" />
+          <Moon className="h-3.5 w-3.5 text-zinc-700" />
         )
       ) : (
-        <span className="w-4 h-4 block" />
+        <span className="w-3.5 h-3.5 block" />
       )}
     </button>
   );

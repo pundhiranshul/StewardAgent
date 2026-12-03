@@ -14,8 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Steward Agent",
-  description: "AI-Powered Growth Signals",
+  title: "Steward® — Autonomous Growth & Revenue Forensics",
+  description:
+    "Institutional growth intelligence, live funnel teardown, Vision UX diagnostics, and cited RAG audit workspace.",
   icons: {
     icon: [
       { url: "/logo.png", sizes: "64x64", type: "image/png" },
@@ -33,10 +34,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col">
+      <body className="min-h-full flex flex-col font-sans bg-background text-foreground">
         <ThemeProvider
           attribute="class"
-          defaultTheme="system"
+          defaultTheme="dark"
           enableSystem
           disableTransitionOnChange
         >

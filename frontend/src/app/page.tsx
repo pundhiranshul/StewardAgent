@@ -1,83 +1,211 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
-import { ArrowRight, Bot, Loader2, PlaySquare, Smartphone, Globe, Terminal, FileText, CheckCircle2, Square, ArrowLeft, MessageSquare, X, Send, Copy, Pencil, Eye, EyeOff, Sparkles, RotateCcw, AlertTriangle, Trash2, ShieldCheck } from "lucide-react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import {
+  ArrowRight,
+  Bot,
+  Loader2,
+  Globe,
+  Terminal,
+  FileText,
+  CheckCircle2,
+  Square,
+  MessageSquare,
+  X,
+  Send,
+  Copy,
+  Check,
+  Pencil,
+  Eye,
+  EyeOff,
+  Sparkles,
+  RotateCcw,
+  AlertTriangle,
+  Trash2,
+  ShieldCheck,
+  Plus,
+  Search,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Lock,
+  Unlock,
+  Download,
+  ExternalLink,
+  Layers,
+  Camera,
+  BookOpen,
+  SlidersHorizontal,
+  ChevronRight,
+  ChevronDown,
+  Maximize2,
+  Smartphone,
+  Activity,
+} from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { CustomModelSelect, getDefaultModel, AVAILABLE_AI_MODELS } from "@/components/CustomModelSelect";
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeRaw from 'rehype-raw';
+import { CustomModelSelect, getDefaultModel } from "@/components/CustomModelSelect";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
 
 type ChatMessage = {
   role: "user" | "assistant";
   content: string;
 };
 
+type PastReportItem = {
+  job_id: string;
+  domain: string;
+  created_at: number;
+  has_final_report?: boolean;
+  has_site_audit?: boolean;
+};
+
+type SiteAuditPayload = {
+  available: boolean;
+  resolved?: { brand_name?: string; canonical_url?: string; root_domain?: string };
+  detected_martech_stack?: string[];
+  automated_friction_flags?: string[];
+  pages?: {
+    role?: string;
+    url?: string;
+    status_code?: number;
+    latency_ms?: number;
+    title?: string;
+    cta_count?: number;
+    form_count?: number;
+    waf_gated?: boolean;
+  }[];
+  visual_ux_critique?: string;
+  screenshots?: {
+    label: string;
+    filename: string;
+    data_url: string;
+  }[];
+};
+
+type TocItem = {
+  id: string;
+  numLabel: string;
+  shortTitle: string;
+  fullTitle: string;
+};
+
+const QUICK_TARGETS = [
+  { label: "cal.com", value: "https://cal.com" },
+  { label: "linear.app", value: "https://linear.app" },
+  { label: "loom.com", value: "https://www.loom.com" },
+  { label: "stripe.com", value: "https://stripe.com" },
+];
+
+const COPILOT_STARTER_PROMPTS = [
+  "Give me a crisp 5-bullet CEO executive summary.",
+  "Turn Growth Signal #1 into an actionable A/B experiment spec.",
+  "Stress-test the revenue leak assumptions in Section 4.",
+  "Write a punchier 45-word cold email hook for Signal #1.",
+];
+
+function formatDomainTitle(raw: string): string {
+  if (!raw) return "Untitled Audit";
+  return raw
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "")
+    .split("/")[0]
+    .replace(/_/g, ".");
+}
+
+function derivePipelineTelemetry(logs: string, status: string, hasReport: boolean) {
+  const lower = logs || "";
+  const secMatches = [...lower.matchAll(/Target:\s*(?:Section|SECTION)\s*(\d+)/g)];
+  const draftedMatches = [...lower.matchAll(/\[SECTION WRITING\]\s*Drafted\s*(?:Section|SECTION)\s*(\d+)/g)];
+  const currentSec = secMatches.length > 0 ? Number(secMatches[secMatches.length - 1][1]) : 0;
+  const completedSecs = draftedMatches.length;
+
+  const hasSite = /\[SITE INSPECTOR\]/.test(lower);
+  const hasVoc = /\[MOBILE INTEL\]|\[VOC REVIEW INTEL\]|\[APP REVIEWS\]/.test(lower);
+  const hasHyp = /\[HYPOTHESIS PLANNING\]|\[RAG KNOWLEDGE VAULT\]/.test(lower);
+  const hasAudit = /\[AUDIT & VERIFICATION\]|\[REPORT COMPLETE\]/.test(lower);
+
+  let activeStep = 0;
+  if (status === "completed") {
+    activeStep = 5;
+  } else if (hasAudit) {
+    activeStep = 4;
+  } else if (currentSec >= 1 || hasReport) {
+    activeStep = 3;
+  } else if (hasHyp) {
+    activeStep = 2;
+  } else if (hasVoc) {
+    activeStep = 1;
+  } else if (hasSite) {
+    activeStep = 0;
+  }
+
+  let pct = 8;
+  if (status === "completed") {
+    pct = 100;
+  } else if (hasAudit) {
+    pct = 94;
+  } else if (completedSecs > 0 || currentSec > 0) {
+    pct = Math.min(90, 26 + Math.max(completedSecs, Math.max(0, currentSec - 1)) * 9);
+  } else if (hasHyp) {
+    pct = 22;
+  } else if (hasVoc) {
+    pct = 15;
+  }
+
+  return {
+    activeStep,
+    currentSec: Math.min(7, currentSec || completedSecs),
+    completedSecs: Math.min(7, completedSecs),
+    pct,
+  };
+}
+
 export default function Home() {
+  // Core Form & Auth State
   const [url, setUrl] = useState("");
   const [playStore, setPlayStore] = useState("");
   const [appStore, setAppStore] = useState("");
   const [context, setContext] = useState("");
+  const [showAdvancedInputs, setShowAdvancedInputs] = useState(false);
+
   const [accessCode, setAccessCode] = useState("");
   const [showAccessCode, setShowAccessCode] = useState(false);
+  const [isUnlocked, setIsUnlocked] = useState(false);
+  const [isVerifyingKey, setIsVerifyingKey] = useState(false);
+  const [accessCodeError, setAccessCodeError] = useState(false);
+
   const [aiModel, setAiModel] = useState("gemini-3.6-flash");
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const [reasoningEffort, setReasoningEffort] = useState<"low" | "medium" | "high">("high");
   const [deletedModels, setDeletedModels] = useState<string[]>([]);
   const [failedModel, setFailedModel] = useState<string | null>(null);
   const [isModelNotFoundError, setIsModelNotFoundError] = useState(false);
   const [connectionErrorDetail, setConnectionErrorDetail] = useState<string | null>(null);
-  
-  useEffect(() => {
-    // 1. Load deleted models from localStorage & backend
-    const savedDeleted = localStorage.getItem("steward_deleted_models");
-    let localDeleted: string[] = [];
-    if (savedDeleted) {
-      try {
-        localDeleted = JSON.parse(savedDeleted);
-        setDeletedModels(localDeleted);
-      } catch (e) {}
-    }
 
-    fetch("/api/deletedModels")
-      .then(res => res.json())
-      .then((serverDeleted: string[]) => {
-        if (Array.isArray(serverDeleted) && serverDeleted.length > 0) {
-          const merged = Array.from(new Set([...localDeleted, ...serverDeleted]));
-          setDeletedModels(merged);
-          localStorage.setItem("steward_deleted_models", JSON.stringify(merged));
-        }
-      })
-      .catch(() => {});
+  // Shell & Navigation State
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [isCopilotOpen, setIsCopilotOpen] = useState(true);
+  const [historyFilter, setHistoryFilter] = useState("");
+  const [pastReports, setPastReports] = useState<PastReportItem[]>([]);
+  const [activeTocId, setActiveTocId] = useState<string>("sec-1");
 
-    // 2. Load saved model and access code
-    const savedModel = localStorage.getItem("steward_ai_model");
-    if (savedModel) {
-      const cleanModel = savedModel.includes("/") ? savedModel.split("/").pop()! : savedModel;
-      if (!localDeleted.includes(cleanModel)) {
-        setAiModel(cleanModel);
-      } else {
-        const fallback = getDefaultModel(localDeleted);
-        setAiModel(fallback);
-      }
-    }
-    const savedCode = localStorage.getItem("steward_access_code");
-    if (savedCode) {
-      setAccessCode(savedCode);
-    }
-  }, []);
-
-  const handleModelChange = (model: string) => {
-    setAiModel(model);
-    localStorage.setItem("steward_ai_model", model);
-  };
-  
-  const [appMode, setAppMode] = useState<"initial" | "new" | "past">("initial");
-  const [pastReports, setPastReports] = useState<{job_id: string; domain: string; created_at: number}[]>([]);
-  const [accessCodeError, setAccessCodeError] = useState(false);
+  // Job & Telemetry State
+  const [status, setStatus] = useState<"idle" | "running" | "completed" | "error" | "failed">("idle");
   const [isStartingAnalysis, setIsStartingAnalysis] = useState(false);
+  const [isGeneratingReport, setIsGeneratingReport] = useState(false);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [activeTargetLabel, setActiveTargetLabel] = useState<string>("");
+  const [liveLogs, setLiveLogs] = useState<string>("");
+  const [report, setReport] = useState<string>("");
+  const [isLogsOpen, setIsLogsOpen] = useState(false);
+  const [isSiteAuditOpen, setIsSiteAuditOpen] = useState(true);
+  const [siteAudit, setSiteAudit] = useState<SiteAuditPayload | null>(null);
+  const [lightboxShot, setLightboxShot] = useState<{ label: string; data_url: string } | null>(null);
+  const [copiedMd, setCopiedMd] = useState(false);
 
-  // AI Credits state
+  // Credits State
   const [aiCredits, setAiCredits] = useState<{
     remaining: number;
     total: number;
@@ -87,232 +215,261 @@ export default function Home() {
     monthly?: { used: number; total: number; remaining: number };
   } | null>(null);
   const [isAiCallActive, setIsAiCallActive] = useState(false);
-  const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const [isUpdatingCredits, setIsUpdatingCredits] = useState(false);
   const [creditsConsumed, setCreditsConsumed] = useState<number | null>(null);
   const [formattedConsumed, setFormattedConsumed] = useState<string | null>(null);
 
-  const fetchAiCredits = async (codeToUse?: string) => {
-    const code = codeToUse || accessCode;
-    if (!code) return;
-    setIsUpdatingCredits(true);
-    try {
-      const res = await fetch("/api/aiCredits", {
-        headers: { "x-access-code": code }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          setAiCredits(data);
-        }
-      }
-    } catch (e) {
-      console.error("Failed to fetch AI credits:", e);
-    } finally {
-      setIsUpdatingCredits(false);
-    }
-  };
-
-  const triggerAccessCodeError = () => {
-    localStorage.removeItem("steward_access_code");
-    setAccessCodeError(false);
-    setTimeout(() => setAccessCodeError(true), 10);
-  };
-
-  const [status, setStatus] = useState<"idle" | "running" | "completed" | "error" | "failed">("idle");
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [liveLogs, setLiveLogs] = useState<string>("");
-  const [report, setReport] = useState<string>("");
-  const [isLogsOpen, setIsLogsOpen] = useState(true);
+  // Copilot Chat & Selection State
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatContext, setChatContext] = useState("");
+  const [selectedTextSnippet, setSelectedTextSnippet] = useState("");
+  const [isChatLoading, setIsChatLoading] = useState(false);
+  const [selectionRect, setSelectionRect] = useState<{ top: number; left: number } | null>(null);
+  const [selectedText, setSelectedText] = useState("");
 
   const logsEndRef = useRef<HTMLDivElement>(null);
   const reportRef = useRef<HTMLDivElement>(null);
-
-  // Chat state
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [chatInput, setChatInput] = useState("");
-  const [chatContext, setChatContext] = useState(""); // The selected section
-  const [selectedTextSnippet, setSelectedTextSnippet] = useState("");
-  const [isChatLoading, setIsChatLoading] = useState(false);
+  const reportScrollRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
-  // Selection tooltip state
-  const [selectionRect, setSelectionRect] = useState<{ top: number, left: number } | null>(null);
-  const [selectedText, setSelectedText] = useState("");
+  const triggerAccessCodeError = useCallback(() => {
+    setIsUnlocked(false);
+    setAccessCodeError(false);
+    setTimeout(() => setAccessCodeError(true), 10);
+  }, []);
 
-  // Auto-scroll logs
-  useEffect(() => {
-    if (logsEndRef.current && logsEndRef.current.parentElement) {
-      const container = logsEndRef.current.parentElement;
-      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
-    }
-  }, [liveLogs]);
-
-  // Memoize the huge report rendering to avoid lag on chat input
-  const renderedReport = useMemo(() => {
-    if (!report) return null;
-    const footnoteRegex = /<span class="footnote" data-source-id="([^"]+)">(.*?)<\/span>/g;
-
-    // Split by major headings (H1 or H2)
-    const sections = report.split(/(?=\n#{1,2}\s)/);
-    let finalMarkdown = "";
-
-    sections.forEach(section => {
-      let sectionFootnotes: { id: string; content: string; num: number }[] = [];
-      let lastSourceId: string | null = null;
-      let localCounter = 1;
-
-      const processedSection = section.replace(footnoteRegex, (match, id, content) => {
-        let displayContent = content;
-        if (id === lastSourceId) {
-          displayContent = "<i>Ibid.</i>";
-        } else {
-          lastSourceId = id;
-        }
-
-        const currentNum = localCounter;
-        sectionFootnotes.push({ id, content: displayContent, num: currentNum });
-        localCounter++;
-
-        return `<sup>[${currentNum}]</sup>`;
+  const fetchAiCredits = useCallback(async (codeToUse?: string) => {
+    const code = (codeToUse ?? accessCode).trim();
+    if (!code) return false;
+    setIsUpdatingCredits(true);
+    try {
+      const res = await fetch("/api/aiCredits", {
+        headers: { "x-access-code": code },
       });
-
-      finalMarkdown += processedSection;
-
-      if (sectionFootnotes.length > 0) {
-        finalMarkdown += '\n\n<hr class="w-1/2 border-neutral-300 my-6" />\n\n';
-        finalMarkdown += '<div class="text-xs text-neutral-500 space-y-1.5 mb-10">\n';
-        sectionFootnotes.forEach(fn => {
-          finalMarkdown += `<p><span class="font-bold mr-1">[${fn.num}]</span> ${fn.content}</p>\n`;
-        });
-        finalMarkdown += '</div>\n\n';
+      if (res.status === 401) {
+        return false;
       }
-    });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data && data.success) {
+          setAiCredits(data);
+        }
+        return true;
+      }
+      return res.status !== 401;
+    } catch {
+      return false;
+    } finally {
+      setIsUpdatingCredits(false);
+    }
+  }, [accessCode]);
 
-    return (
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeRaw]}
-        components={{
-          table: ({ node, ...props }) => (
-            <div className="w-full overflow-x-auto my-6 border border-neutral-200 rounded-lg print:overflow-visible print:border-none">
-              <table className="w-full text-left border-collapse min-w-max print:min-w-0" {...props} />
-            </div>
-          ),
-          th: ({ node, ...props }) => <th className="bg-neutral-50 px-4 py-3 font-semibold text-neutral-900 border-b border-neutral-200 print:bg-transparent" {...props} />,
-          td: ({ node, ...props }) => <td className="px-4 py-3 border-b border-neutral-100 align-top" {...props} />
-        }}
-      >
-        {finalMarkdown}
-      </ReactMarkdown>
-    );
-  }, [report]);
+  const fetchPastReports = useCallback(async (codeToUse?: string, silent = true) => {
+    const code = (codeToUse ?? accessCode).trim();
+    if (!code) return;
+    try {
+      const res = await fetch("/api/reports", {
+        headers: { "x-access-code": code },
+      });
+      if (res.status === 401) {
+        if (!silent) triggerAccessCodeError();
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setPastReports(data);
+        }
+        setIsUnlocked(true);
+        localStorage.setItem("steward_access_code", code);
+      }
+    } catch (e) {
+      console.error("Failed fetching reports:", e);
+    }
+  }, [accessCode, triggerAccessCodeError]);
+
+  const fetchSiteAudit = useCallback(async (targetJobId: string, codeToUse?: string) => {
+    const code = (codeToUse ?? accessCode).trim();
+    if (!code || !targetJobId) return;
+    try {
+      const res = await fetch(`/api/reports/${targetJobId}/site-audit`, {
+        headers: { "x-access-code": code },
+      });
+      if (res.ok) {
+        const data: SiteAuditPayload = await res.json();
+        setSiteAudit(data.available ? data : null);
+      }
+    } catch {
+      setSiteAudit(null);
+    }
+  }, [accessCode]);
+
+  // Initial Hydrate
+  useEffect(() => {
+    const savedDeleted = localStorage.getItem("steward_deleted_models");
+    let localDeleted: string[] = [];
+    if (savedDeleted) {
+      try {
+        localDeleted = JSON.parse(savedDeleted);
+        setDeletedModels(localDeleted);
+      } catch {}
+    }
+
+    fetch("/api/deletedModels")
+      .then((res) => res.json())
+      .then((serverDeleted: string[]) => {
+        if (Array.isArray(serverDeleted) && serverDeleted.length > 0) {
+          const merged = Array.from(new Set([...localDeleted, ...serverDeleted]));
+          setDeletedModels(merged);
+          localStorage.setItem("steward_deleted_models", JSON.stringify(merged));
+        }
+      })
+      .catch(() => {});
+
+    const savedModel = localStorage.getItem("steward_ai_model");
+    if (savedModel) {
+      const cleanModel = savedModel.includes("/") ? savedModel.split("/").pop()! : savedModel;
+      if (!localDeleted.includes(cleanModel)) {
+        setAiModel(cleanModel);
+      } else {
+        setAiModel(getDefaultModel(localDeleted));
+      }
+    }
+
+    const savedCode = localStorage.getItem("steward_access_code");
+    if (savedCode) {
+      setAccessCode(savedCode);
+      void (async () => {
+        const ok = await fetchAiCredits(savedCode);
+        if (ok) {
+          setIsUnlocked(true);
+          void fetchPastReports(savedCode, true);
+        }
+      })();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Auto-open logs while running and no report sections yet
+  useEffect(() => {
+    if (status === "running" && !report) {
+      setIsLogsOpen(true);
+    } else if (status === "completed") {
+      setIsLogsOpen(false);
+    }
+  }, [status, report]);
+
+  // Auto-scroll live logs
+  useEffect(() => {
+    if (isLogsOpen && logsEndRef.current?.parentElement) {
+      const container = logsEndRef.current.parentElement;
+      container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    }
+  }, [liveLogs, isLogsOpen]);
 
   // Auto-scroll chat
   useEffect(() => {
-    if (chatEndRef.current && chatEndRef.current.parentElement) {
+    if (chatEndRef.current?.parentElement) {
       const container = chatEndRef.current.parentElement;
-      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+      container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
     }
   }, [chatMessages]);
 
-  const handleAuthenticate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!url.trim()) return;
-    if (!accessCode.trim()) {
+  const handleModelChange = (model: string) => {
+    setAiModel(model);
+    localStorage.setItem("steward_ai_model", model);
+  };
+
+  const handleUnlockWorkspace = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = accessCode.trim();
+    if (!trimmed) {
       triggerAccessCodeError();
-      return;
+      return false;
     }
-
-    setIsAuthenticating(true);
+    setIsVerifyingKey(true);
     setAccessCodeError(false);
-
     try {
       const res = await fetch("/api/aiCredits", {
-        headers: { "x-access-code": accessCode }
+        headers: { "x-access-code": trimmed },
       });
-
-      setIsAuthenticating(false);
-
       if (res.status === 401) {
         triggerAccessCodeError();
-        return;
+        return false;
       }
-
-      localStorage.setItem("steward_access_code", accessCode);
-      setIsAuthenticated(true);
-
       const data = await res.json().catch(() => null);
       if (data && data.success) {
         setAiCredits(data);
       }
-
-      // Ensure model is not one of the deleted models
-      if (deletedModels.includes(aiModel)) {
-        const nextModel = getDefaultModel(deletedModels);
-        setAiModel(nextModel);
-      }
-    } catch (error) {
-      console.error(error);
-      setIsAuthenticating(false);
+      localStorage.setItem("steward_access_code", trimmed);
+      setIsUnlocked(true);
+      await fetchPastReports(trimmed, true);
+      return true;
+    } catch {
       triggerAccessCodeError();
+      return false;
+    } finally {
+      setIsVerifyingKey(false);
     }
   };
 
-  const startAnalysis = async (modelToUse?: string) => {
+  const startAnalysis = async (modelOverride?: string) => {
     if (!url.trim()) return;
-    if (!accessCode.trim()) {
+    const code = accessCode.trim();
+    if (!code) {
       triggerAccessCodeError();
-      setIsAuthenticated(false);
       return;
     }
 
-    const chosenModel = modelToUse || aiModel;
+    const chosenModel = modelOverride || aiModel;
     setIsStartingAnalysis(true);
     setLiveLogs("");
     setReport("");
+    setSiteAudit(null);
     setChatMessages([]);
     setChatContext("");
     setIsAiCallActive(false);
     setFailedModel(null);
     setIsModelNotFoundError(false);
     setConnectionErrorDetail(null);
+    setActiveTargetLabel(formatDomainTitle(url));
 
     try {
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-access-code": accessCode
+          "x-access-code": code,
         },
         body: JSON.stringify({
-          url,
-          play_store_url: playStore,
-          app_store_url: appStore,
-          additional_info: context,
+          url: url.trim(),
+          play_store_url: playStore.trim(),
+          app_store_url: appStore.trim(),
+          additional_info: context.trim(),
           model: chosenModel,
-          reasoning_effort: "high"
-        })
+          reasoning_effort: reasoningEffort,
+        }),
       });
 
       setIsStartingAnalysis(false);
 
       if (res.status === 401) {
         triggerAccessCodeError();
-        setIsAuthenticated(false);
         return;
       }
 
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
         setConnectionErrorDetail(
-          errText ? `Backend returned HTTP ${res.status}: ${errText.slice(0, 180)}` : `Backend returned HTTP ${res.status}`
+          errText ? `HTTP ${res.status}: ${errText.slice(0, 180)}` : `Backend returned HTTP ${res.status}`
         );
         setStatus("error");
         return;
       }
 
-      localStorage.setItem("steward_access_code", accessCode);
+      localStorage.setItem("steward_access_code", code);
+      setIsUnlocked(true);
 
       const data = await res.json();
       if (!data?.job_id) {
@@ -320,20 +477,20 @@ export default function Home() {
         setStatus("error");
         return;
       }
+
       setIsGeneratingReport(true);
       setStatus("running");
       setJobId(data.job_id);
       setCreditsConsumed(null);
       setFormattedConsumed(null);
 
-      // Immediately show remaining AI credits as soon as report generation is initiated
       if (data.ai_credits && data.ai_credits.success) {
         setAiCredits(data.ai_credits);
       } else {
-        fetchAiCredits(accessCode);
+        void fetchAiCredits(code);
       }
+      void fetchPastReports(code, true);
     } catch (error) {
-      console.error(error);
       setIsStartingAnalysis(false);
       setConnectionErrorDetail(
         error instanceof Error ? error.message : "Network error reaching analysis engine."
@@ -342,30 +499,181 @@ export default function Home() {
     }
   };
 
-  const retryAnalysisWithModel = (modelToUse: string) => {
-    setAiModel(modelToUse);
-    localStorage.setItem("steward_ai_model", modelToUse);
-    startAnalysis(modelToUse);
+  // Poll Running Audit Status
+  useEffect(() => {
+    if (status !== "running" || !jobId) return;
+
+    let siteAuditFetchedDuringRun = false;
+    const checkStatus = async () => {
+      try {
+        const res = await fetch(`/api/status/${jobId}`, {
+          headers: { "x-access-code": accessCode },
+        });
+        if (res.status === 401) {
+          setStatus("error");
+          return;
+        }
+        const data = await res.json();
+        if (data.live_logs) {
+          setLiveLogs(data.live_logs);
+          if (!siteAuditFetchedDuringRun && data.live_logs.includes("[SITE INSPECTOR] Audited")) {
+            siteAuditFetchedDuringRun = true;
+            void fetchSiteAudit(jobId);
+          }
+        }
+        if (data.final_report) setReport(data.final_report);
+        if (data.credits_consumed !== undefined && data.credits_consumed !== null) {
+          setCreditsConsumed(data.credits_consumed);
+        }
+        if (data.formatted_consumed) {
+          setFormattedConsumed(data.formatted_consumed);
+        }
+        if (data.ai_call_made) {
+          setIsAiCallActive(true);
+        }
+
+        if (data.status === "failed") {
+          setStatus("failed");
+          setIsAiCallActive(false);
+          const failed = data.failed_model || aiModel;
+          setFailedModel(failed);
+          const isNotFound =
+            data.error_type === "model_not_found" ||
+            Boolean(
+              data.live_logs &&
+                /not found|does not exist|404|model_not_found|unsupported model/i.test(data.live_logs)
+            );
+          setIsModelNotFoundError(isNotFound);
+          return;
+        }
+
+        if (data.status === "completed" || data.status === "stopped") {
+          setStatus("completed");
+          setIsAiCallActive(false);
+          void fetchSiteAudit(jobId);
+          void fetchAiCredits(accessCode);
+          void fetchPastReports(accessCode, true);
+          setTimeout(() => void fetchAiCredits(accessCode), 1500);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    };
+
+    void checkStatus();
+    const interval = setInterval(checkStatus, 2800);
+    return () => clearInterval(interval);
+  }, [jobId, status, accessCode, aiModel, fetchAiCredits, fetchPastReports, fetchSiteAudit]);
+
+  const stopAnalysis = async () => {
+    if (!jobId) return;
+    try {
+      await fetch(`/api/stop/${jobId}`, {
+        method: "POST",
+        headers: { "x-access-code": accessCode },
+      });
+      setStatus("completed");
+      setIsAiCallActive(false);
+      void fetchAiCredits(accessCode);
+      void fetchPastReports(accessCode, true);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const resetToComposer = () => {
+    setStatus("idle");
+    setJobId(null);
+    setReport("");
+    setLiveLogs("");
+    setSiteAudit(null);
+    setIsGeneratingReport(false);
+    setIsAiCallActive(false);
+    setCreditsConsumed(null);
+    setFormattedConsumed(null);
+    setFailedModel(null);
+    setIsModelNotFoundError(false);
+    setConnectionErrorDetail(null);
+    setChatMessages([]);
+    setChatContext("");
+    setIsMobileSidebarOpen(false);
+  };
+
+  const viewPastReport = async (item: PastReportItem) => {
+    setIsMobileSidebarOpen(false);
+    setIsGeneratingReport(false);
+    setIsAiCallActive(false);
+    setCreditsConsumed(null);
+    setFormattedConsumed(null);
+    setJobId(item.job_id);
+    setActiveTargetLabel(formatDomainTitle(item.domain || item.job_id));
+    setStatus("running");
+    setLiveLogs("");
+    setReport("");
+    setSiteAudit(null);
+    setChatMessages([]);
+    setChatContext("");
+
+    try {
+      const [statusRes] = await Promise.all([
+        fetch(`/api/status/${item.job_id}`, {
+          headers: { "x-access-code": accessCode },
+        }),
+        fetchSiteAudit(item.job_id),
+      ]);
+
+      if (statusRes.status === 401) {
+        triggerAccessCodeError();
+        setStatus("idle");
+        return;
+      }
+      const data = await statusRes.json();
+      if (data.live_logs) setLiveLogs(data.live_logs);
+      if (data.final_report) setReport(data.final_report);
+      if (data.credits_consumed !== undefined && data.credits_consumed !== null) {
+        setCreditsConsumed(data.credits_consumed);
+      }
+      if (data.formatted_consumed) {
+        setFormattedConsumed(data.formatted_consumed);
+      }
+      setStatus(data.status === "running" ? "running" : "completed");
+    } catch {
+      setStatus("error");
+    }
+  };
+
+  const deleteReport = async (e: React.MouseEvent, jobIdToDelete: string) => {
+    e.stopPropagation();
+    if (!confirm("Delete this saved growth audit permanently?")) return;
+    try {
+      const res = await fetch(`/api/reports/${jobIdToDelete}`, {
+        method: "DELETE",
+        headers: { "x-access-code": accessCode },
+      });
+      if (res.ok) {
+        setPastReports((prev) => prev.filter((r) => r.job_id !== jobIdToDelete));
+        if (jobId === jobIdToDelete) {
+          resetToComposer();
+        }
+      }
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   const handleDeleteModel = async (modelId: string) => {
     const updated = Array.from(new Set([...deletedModels, modelId]));
     setDeletedModels(updated);
     localStorage.setItem("steward_deleted_models", JSON.stringify(updated));
+    fetch("/api/deleteModel", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-access-code": accessCode,
+      },
+      body: JSON.stringify({ model: modelId }),
+    }).catch(() => {});
 
-    // Also persist to backend
-    try {
-      fetch("/api/deleteModel", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-access-code": accessCode
-        },
-        body: JSON.stringify({ model: modelId })
-      }).catch(() => {});
-    } catch (e) {}
-
-    // If current aiModel was deleted, switch to safe fallback
     if (aiModel === modelId || failedModel === modelId) {
       const fallback = getDefaultModel(updated);
       setAiModel(fallback);
@@ -376,236 +684,175 @@ export default function Home() {
   const handleRestoreModels = async () => {
     setDeletedModels([]);
     localStorage.removeItem("steward_deleted_models");
-    try {
-      fetch("/api/restoreModels", {
-        method: "POST",
-        headers: {
-          "x-access-code": accessCode,
-        },
-      }).catch(() => {});
-    } catch (e) {}
+    fetch("/api/restoreModels", {
+      method: "POST",
+      headers: { "x-access-code": accessCode },
+    }).catch(() => {});
   };
 
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    const checkStatus = async () => {
-      if (!jobId || status !== "running") return;
-      try {
-        const res = await fetch(`/api/status/${jobId}`, {
-          headers: { "x-access-code": accessCode }
+  // Extract Table of Contents + Report Metrics + Rendered Markdown
+  const { renderedReport, tocItems, wordCount, citationCount } = useMemo(() => {
+    if (!report) {
+      return { renderedReport: null, tocItems: [] as TocItem[], wordCount: 0, citationCount: 0 };
+    }
+
+    const footnoteRegex = /<span class="footnote" data-source-id="([^"]+)">(.*?)<\/span>/g;
+    const allCites = report.match(footnoteRegex) || [];
+    const plainWords = report
+      .replace(/<[^>]+>/g, " ")
+      .split(/\s+/)
+      .filter(Boolean).length;
+
+    const hasMultipleH1 = (report.match(/^#\s+/gm) || []).length >= 3;
+    const rawSections = hasMultipleH1 ? report.split(/(?=\n#\s)/) : report.split(/(?=\n#{1,2}\s)/);
+
+    const extractedToc: TocItem[] = [];
+    let finalMarkdown = "";
+
+    rawSections.forEach((sec, idx) => {
+      const headingMatch = sec.match(/^\s*#{1,2}\s+(.+)$/m);
+      const secId = `sec-${idx + 1}`;
+      if (headingMatch) {
+        const rawHeading = headingMatch[1].replace(/\*+/g, "").trim();
+        const secNumMatch = rawHeading.match(/SECTION\s*(\d+)\s*:\s*(.*)/i);
+        const isAppendix = /APPENDIX/i.test(rawHeading);
+        const numLabel = secNumMatch
+          ? String(secNumMatch[1]).padStart(2, "0")
+          : isAppendix
+          ? "APX"
+          : String(idx + 1).padStart(2, "0");
+        const cleanLabel = secNumMatch
+          ? secNumMatch[2].split("(")[0].trim()
+          : isAppendix
+          ? "Verified Evidence Ledger"
+          : rawHeading;
+
+        extractedToc.push({
+          id: secId,
+          numLabel,
+          shortTitle: cleanLabel.length > 34 ? cleanLabel.slice(0, 34) + "…" : cleanLabel,
+          fullTitle: rawHeading,
         });
-
-        if (res.status === 401) {
-          setStatus("error");
-          return;
-        }
-
-        const data = await res.json();
-
-        if (data.live_logs) setLiveLogs(data.live_logs);
-        if (data.final_report) setReport(data.final_report);
-
-        if (data.credits_consumed !== undefined && data.credits_consumed !== null) {
-          setCreditsConsumed(data.credits_consumed);
-        }
-        if (data.formatted_consumed) {
-          setFormattedConsumed(data.formatted_consumed);
-        }
-
-        // Show loading/updating logo against credits once an AI call is made
-        if (data.ai_call_made) {
-          setIsAiCallActive(true);
-        }
-
-        if (data.status === "failed") {
-          setStatus("failed");
-          setIsAiCallActive(false);
-          const failed = data.failed_model || aiModel;
-          setFailedModel(failed);
-          const isNotFound = data.error_type === "model_not_found" ||
-            (data.live_logs && /not found|does not exist|404|model_not_found|unsupported model/i.test(data.live_logs));
-          setIsModelNotFoundError(isNotFound);
-          return;
-        }
-
-        if (data.status === "completed" || data.status === "stopped") {
-          setStatus("completed");
-          setIsAiCallActive(false);
-          if (data.credits_consumed !== undefined && data.credits_consumed !== null) {
-            setCreditsConsumed(data.credits_consumed);
-          }
-          if (data.formatted_consumed) {
-            setFormattedConsumed(data.formatted_consumed);
-          }
-          // Update remaining AI credits when report finishes or stops
-          fetchAiCredits(accessCode);
-          setTimeout(() => fetchAiCredits(accessCode), 1500);
-        }
-      } catch (error) {
-        console.error(error);
       }
+
+      const sectionFootnotes: { id: string; content: string; num: number }[] = [];
+      let lastSourceId: string | null = null;
+      let localCounter = 1;
+
+      const anchoredSection = headingMatch
+        ? sec.replace(
+            /^\s*(#{1,2})\s+(.+)$/m,
+            (_, hashes, titleTxt) => `<div id="${secId}" class="scroll-mt-6"></div>\n\n${hashes} ${titleTxt}`
+          )
+        : sec;
+
+      const processedSection = anchoredSection.replace(footnoteRegex, (_match, id, content) => {
+        let displayContent = content;
+        if (id === lastSourceId) {
+          displayContent = "<i>Ibid.</i>";
+        } else {
+          lastSourceId = id;
+        }
+        const currentNum = localCounter;
+        sectionFootnotes.push({ id, content: displayContent, num: currentNum });
+        localCounter++;
+        return `<sup class="text-emerald-600 dark:text-emerald-400 font-mono text-[10px] font-semibold ml-0.5 select-none">[${currentNum}]</sup>`;
+      });
+
+      finalMarkdown += processedSection;
+
+      if (sectionFootnotes.length > 0) {
+        finalMarkdown +=
+          '\n\n<div class="not-prose mt-6 mb-10 rounded-xl border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50/70 dark:bg-zinc-900/50 p-4 print:bg-transparent print:border-t print:border-x-0 print:border-b-0 print:rounded-none print:px-0">\n';
+        finalMarkdown +=
+          '<div class="text-[10px] font-mono uppercase tracking-widest font-semibold text-zinc-400 dark:text-zinc-500 mb-2">Section Grounded Sources</div>\n';
+        finalMarkdown += '<div class="space-y-1 text-xs text-zinc-600 dark:text-zinc-400">\n';
+        sectionFootnotes.forEach((fn) => {
+          finalMarkdown += `<div><span class="font-mono font-semibold text-emerald-700 dark:text-emerald-400 mr-1.5">[${fn.num}]</span>${fn.content} <span class="font-mono text-[10px] text-zinc-400 dark:text-zinc-600">(${fn.id})</span></div>\n`;
+        });
+        finalMarkdown += "</div></div>\n\n";
+      }
+    });
+
+    const node = (
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={[rehypeRaw]}
+        components={{
+          table: ({ ...props }) => (
+            <div className="not-prose w-full overflow-x-auto my-6 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 shadow-2xs print:overflow-visible print:border-zinc-300">
+              <table className="w-full text-left border-collapse text-xs md:text-[13px] leading-relaxed" {...props} />
+            </div>
+          ),
+          th: ({ ...props }) => (
+            <th
+              className="bg-zinc-50 dark:bg-zinc-900 px-3.5 py-2.5 font-semibold text-zinc-900 dark:text-zinc-100 border-b border-zinc-200 dark:border-zinc-800 text-[11px] uppercase tracking-wider print:bg-zinc-100 print:text-black"
+              {...props}
+            />
+          ),
+          td: ({ ...props }) => (
+            <td
+              className="px-3.5 py-2.5 border-b border-zinc-100 dark:border-zinc-800/70 text-zinc-700 dark:text-zinc-300 align-top print:text-black print:border-zinc-200"
+              {...props}
+            />
+          ),
+          pre: ({ ...props }) => (
+            <pre
+              className="not-prose my-5 p-4 rounded-xl bg-zinc-950 text-zinc-200 border border-zinc-800 overflow-x-auto text-xs leading-relaxed font-mono shadow-inner print:bg-zinc-100 print:text-zinc-900 print:border-zinc-300"
+              {...props}
+            />
+          ),
+          h1: ({ ...props }) => (
+            <h1
+              className="text-xl md:text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50 mt-10 first:mt-1 mb-4 pb-3 border-b border-zinc-200 dark:border-zinc-800 print:break-before-page first:print:break-before-auto"
+              {...props}
+            />
+          ),
+          blockquote: ({ ...props }) => (
+            <blockquote
+              className="border-l-2 border-emerald-500 pl-4 py-1 my-4 bg-emerald-500/5 rounded-r-lg text-zinc-700 dark:text-zinc-300 not-italic"
+              {...props}
+            />
+          ),
+        }}
+      >
+        {finalMarkdown}
+      </ReactMarkdown>
+    );
+
+    return {
+      renderedReport: node,
+      tocItems: extractedToc,
+      wordCount: plainWords,
+      citationCount: allCites.length,
     };
-    if (status === "running" && jobId) {
-      interval = setInterval(checkStatus, 3000);
-    }
-    return () => clearInterval(interval);
-  }, [jobId, status, accessCode]);
+  }, [report]);
 
-  const stopAnalysis = async () => {
-    if (!jobId) return;
-    try {
-      await fetch(`/api/stop/${jobId}`, {
-        method: "POST",
-        headers: { "x-access-code": accessCode }
-      });
-      setStatus("completed");
-      setIsAiCallActive(false);
-      // Update remaining AI credits when stopped
-      fetchAiCredits(accessCode);
-      setTimeout(() => fetchAiCredits(accessCode), 1500);
-    } catch (error) {
-      console.error(error);
+  const scrollToSection = (secId: string) => {
+    setActiveTocId(secId);
+    const el = document.getElementById(secId);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   };
 
-  const resetAnalysis = () => {
-    setStatus("idle");
-    setJobId(null);
-    setIsGeneratingReport(false);
-    setIsAiCallActive(false);
-    setAiCredits(null);
-    setCreditsConsumed(null);
-    setFormattedConsumed(null);
-    setFailedModel(null);
-    setIsModelNotFoundError(false);
-  };
-
-  const fetchPastReports = async (silent = false) => {
-    if (!accessCode) {
-      if (!silent) triggerAccessCodeError();
-      return;
-    }
-    try {
-      const res = await fetch("/api/reports", {
-        headers: { "x-access-code": accessCode }
-      });
-      if (res.status === 401) {
-        if (!silent) triggerAccessCodeError();
-        return;
-      }
-      localStorage.setItem("steward_access_code", accessCode);
-      const data = await res.json();
-      setPastReports(data);
-    } catch (e) {
-      console.error(e);
-      if (!silent) alert("Failed to fetch past reports");
-    }
-  };
-
-  useEffect(() => {
-    if (appMode === "past" && accessCode) {
-      fetchPastReports(true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appMode, status]);
-
-  const deleteReport = async (jobIdToDelete: string) => {
-    if (!confirm("Are you sure you want to delete this report?")) return;
-    try {
-      const res = await fetch(`/api/reports/${jobIdToDelete}`, {
-        method: "DELETE",
-        headers: { "x-access-code": accessCode }
-      });
-      if (res.ok) {
-        setPastReports(prev => prev.filter(r => r.job_id !== jobIdToDelete));
-        if (jobId === jobIdToDelete) {
-          resetAnalysis();
-          setAppMode("initial");
-        }
-      } else {
-        alert("Failed to delete report");
-      }
-    } catch (e) {
-      console.error(e);
-      alert("Error deleting report");
-    }
-  };
-
-  const viewPastReport = async (reportJobId: string) => {
-    setIsGeneratingReport(false);
-    setAiCredits(null);
-    setCreditsConsumed(null);
-    setFormattedConsumed(null);
-    setIsAiCallActive(false);
-    setJobId(reportJobId);
-    setStatus("running");
-    setLiveLogs("");
-    setReport("");
-    setChatMessages([]);
-    setChatContext("");
-
-    try {
-      const res = await fetch(`/api/status/${reportJobId}`, {
-        headers: { "x-access-code": accessCode }
-      });
-      if (res.status === 401) {
-        setStatus("error");
-        return;
-      }
-      const data = await res.json();
-      if (data.live_logs) setLiveLogs(data.live_logs);
-      if (data.final_report) setReport(data.final_report);
-      if (data.credits_consumed !== undefined && data.credits_consumed !== null) {
-        setCreditsConsumed(data.credits_consumed);
-      }
-      if (data.formatted_consumed) {
-        setFormattedConsumed(data.formatted_consumed);
-      }
-      setStatus(data.status);
-    } catch (e) {
-      console.error(e);
-      setStatus("error");
-    }
-  };
-
-  // Text selection handler
+  // Text Selection Tooltip for Highlight-to-Chat
   const handleMouseUp = () => {
     setTimeout(() => {
       const selection = window.getSelection();
       const text = selection?.toString().trim();
-
-      if (selection && text) {
+      if (selection && text && text.length > 8 && reportRef.current?.contains(selection.anchorNode)) {
         const range = selection.getRangeAt(0);
         let rect = range.getBoundingClientRect();
-
-        // Handle weird rects for multi-cell table selections
-        let top = rect.top + window.scrollY - 40;
-        let left = rect.left + window.scrollX + rect.width / 2;
-
-        if (rect.width === 0 && rect.height === 0) {
-          // It's a cross-cell table selection or weird range. Fallback to the first element's rect
-          const startElem = range.startContainer.parentElement;
-          if (startElem) {
-            rect = startElem.getBoundingClientRect();
-            top = rect.top + window.scrollY - 40;
-            left = rect.left + window.scrollX + rect.width / 2;
-          } else {
-            top = window.scrollY + window.innerHeight / 2;
-            left = window.scrollX + window.innerWidth / 2;
-          }
+        if (rect.width === 0 && rect.height === 0 && range.startContainer.parentElement) {
+          rect = range.startContainer.parentElement.getBoundingClientRect();
         }
-
-        // Clamp the tooltip strictly inside the report window
+        let left = rect.left + rect.width / 2;
+        const top = Math.max(56, rect.top - 42);
         if (reportRef.current) {
-          const reportRect = reportRef.current.getBoundingClientRect();
-          // Tooltip is ~160px wide and centered, so we need ~80px padding from the edges
-          const minLeft = reportRect.left + window.scrollX + 80;
-          const maxLeft = reportRect.right + window.scrollX - 80;
-
-          if (left < minLeft) left = minLeft;
-          if (left > maxLeft) left = maxLeft;
+          const rRect = reportRef.current.getBoundingClientRect();
+          left = Math.max(rRect.left + 90, Math.min(rRect.right - 90, left));
         }
-
         setSelectionRect({ top, left });
         setSelectedText(text);
       } else {
@@ -615,159 +862,81 @@ export default function Home() {
     }, 10);
   };
 
-  // Click outside to close tooltip
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-      if (target.closest('.tooltip-container')) return;
-
+      if (target.closest(".steward-selection-tooltip")) return;
       if (!window.getSelection()?.toString().trim()) {
         setSelectionRect(null);
       }
     };
-    window.addEventListener('mousedown', handleClick);
-    return () => window.removeEventListener('mousedown', handleClick);
+    window.addEventListener("mousedown", handleClick);
+    return () => window.removeEventListener("mousedown", handleClick);
   }, []);
 
-  // Extract the closest section from the full report
   const extractSectionForContext = (selectedStr: string) => {
     if (!report) return selectedStr;
-    const lines = report.split('\n');
-    let targetSection = "";
-
-    // Normalize string to ignore markdown, tables, pipes, whitespace
-    const normalize = (s: string) => s.replace(/[\W_]+/g, '').toLowerCase();
-    const normSelected = normalize(selectedStr);
-
-    let idx = report.indexOf(selectedStr);
-
-    if (idx === -1 && normSelected.length > 5) {
-      const normReport = normalize(report);
-      const normIdx = normReport.indexOf(normSelected);
-
-      if (normIdx !== -1) {
-        let normCount = 0;
-        for (let i = 0; i < report.length; i++) {
-          if (/[a-zA-Z0-9]/.test(report[i])) {
-            if (normCount === normIdx) {
-              idx = i;
-              break;
-            }
-            normCount++;
-          }
-        }
-      } else {
-        const snippet = normSelected.substring(0, 15);
-        if (snippet.length >= 5) {
-          const fallbackIdx = normReport.indexOf(snippet);
-          if (fallbackIdx !== -1) {
-            let normCount = 0;
-            for (let i = 0; i < report.length; i++) {
-              if (/[a-zA-Z0-9]/.test(report[i])) {
-                if (normCount === fallbackIdx) {
-                  idx = i;
-                  break;
-                }
-                normCount++;
-              }
-            }
-          }
-        }
-      }
-    }
-
-    if (idx === -1) return selectedStr; // fallback
-
-    // Find nearest preceding heading
-    const textBefore = report.substring(0, idx);
-    const headingsBefore = textBefore.match(/^#+ .*$/gm);
-    let currentHeading = "";
-    if (headingsBefore && headingsBefore.length > 0) {
-      currentHeading = headingsBefore[headingsBefore.length - 1];
-    }
-
-    // Find next heading to bound the section
-    const textAfter = report.substring(idx);
-    const headingsAfter = textAfter.match(/^#+ .*$/gm);
-    let nextHeading = "";
-    if (headingsAfter && headingsAfter.length > 0) {
-      nextHeading = headingsAfter[0];
-    }
-
-    // Extract substring between current heading and next heading
-    const startIdx = currentHeading ? report.indexOf(currentHeading) : 0;
-    const endIdx = nextHeading ? report.indexOf(nextHeading, idx) : report.length;
-
-    if (startIdx !== -1 && endIdx !== -1) {
-      targetSection = report.substring(startIdx, endIdx);
-    } else {
-      targetSection = report.substring(Math.max(0, idx - 1000), Math.min(report.length, idx + 1000));
-    }
-
-    return targetSection;
+    const idx = report.indexOf(selectedStr.slice(0, 40));
+    if (idx === -1) return selectedStr;
+    const start = Math.max(0, idx - 1200);
+    const end = Math.min(report.length, idx + 1800);
+    return report.slice(start, end);
   };
 
   const handleAskFollowUp = () => {
-    if (selectedText) {
-      const extractedSection = extractSectionForContext(selectedText);
-      setChatContext(extractedSection);
-      setSelectedTextSnippet(selectedText.length > 100 ? selectedText.substring(0, 100) + '...' : selectedText);
-      setSelectionRect(null);
-      window.getSelection()?.removeAllRanges();
-      setSelectedText("");
-
-      // Auto-focus chat input
-      setTimeout(() => {
-        document.getElementById('chat-input')?.focus();
-      }, 100);
-    }
-  };
-
-  const clearChatContext = () => {
-    setChatContext("");
-    setSelectedTextSnippet("");
+    if (!selectedText) return;
+    setIsCopilotOpen(true);
+    setChatContext(extractSectionForContext(selectedText));
+    setSelectedTextSnippet(
+      selectedText.length > 90 ? selectedText.slice(0, 90) + "…" : selectedText
+    );
+    setSelectionRect(null);
+    window.getSelection()?.removeAllRanges();
+    setSelectedText("");
+    setTimeout(() => document.getElementById("steward-chat-input")?.focus(), 80);
   };
 
   const editMessage = (index: number) => {
     const msgToEdit = chatMessages[index];
     if (msgToEdit.role !== "user") return;
-    
-    // Remove this message and everything after it
-    const newMessages = chatMessages.slice(0, index);
-    setChatMessages(newMessages);
-    
+    setChatMessages(chatMessages.slice(0, index));
     let originalText = msgToEdit.content;
     if (originalText.startsWith("> ")) {
       const parts = originalText.split("\n\n");
       if (parts.length > 1) {
-        const snippet = parts[0].substring(2);
+        const snippet = parts[0].slice(2);
         setChatContext(snippet);
-        setSelectedTextSnippet(snippet.length > 100 ? snippet.substring(0, 100) + '...' : snippet);
+        setSelectedTextSnippet(snippet.length > 90 ? snippet.slice(0, 90) + "…" : snippet);
         originalText = parts.slice(1).join("\n\n");
       }
     }
-    
     setChatInput(originalText);
-    setTimeout(() => {
-      document.getElementById('chat-input')?.focus();
-    }, 10);
+    setTimeout(() => document.getElementById("steward-chat-input")?.focus(), 20);
   };
 
-  const sendChatMessage = async (e?: React.FormEvent) => {
+  const sendChatMessage = async (e?: React.FormEvent, promptOverride?: string) => {
     e?.preventDefault();
-    if (!chatInput.trim() && !chatContext) return;
+    const rawPrompt = (promptOverride ?? chatInput).trim();
+    if (!rawPrompt && !chatContext) return;
 
-    let userMsgContent = chatInput.trim();
-    if (!userMsgContent) {
-      userMsgContent = `Can you explain this?`;
-    }
+    const userMsgContent = rawPrompt || "Explain the commercial impact and next steps for this.";
+    const displayMsgContent = chatContext
+      ? `> ${selectedTextSnippet}\n\n${userMsgContent}`
+      : userMsgContent;
 
-    let displayMsgContent = userMsgContent;
-    if (chatContext) {
-      displayMsgContent = `> ${selectedTextSnippet}\n\n${userMsgContent}`;
-    }
+    // Fallback to smart condensed report context when no text is explicitly highlighted
+    const effectiveContext =
+      chatContext ||
+      (report
+        ? report.length > 18000
+          ? `${report.slice(0, 10000)}\n\n...[MIDDLE CONDENSED]...\n\n${report.slice(-8000)}`
+          : report
+        : "");
 
-    const newMessages = [...chatMessages, { role: "user" as const, content: displayMsgContent }];
+    const newMessages: ChatMessage[] = [
+      ...chatMessages,
+      { role: "user", content: displayMsgContent },
+    ];
     setChatMessages(newMessages);
     setChatInput("");
     setIsChatLoading(true);
@@ -777,782 +946,1414 @@ export default function Home() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-access-code": accessCode
+          "x-access-code": accessCode,
         },
         body: JSON.stringify({
           messages: newMessages,
-          context: chatContext,
+          context: effectiveContext,
           model: aiModel,
-          reasoning_effort: "high"
-        })
+          reasoning_effort: reasoningEffort,
+        }),
       });
 
       if (res.status === 401) {
-        setChatMessages(prev => [...prev, { role: "assistant", content: "Invalid Access Code. Please enter a valid code to chat." }]);
+        setChatMessages((prev) => [
+          ...prev,
+          { role: "assistant", content: "Session locked. Please verify your Access Code." },
+        ]);
         setIsChatLoading(false);
         return;
       }
 
-      if (!res.body) throw new Error("No response body");
+      if (!res.body) throw new Error("No response stream");
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
 
       setIsChatLoading(false);
-      setChatMessages(prev => [...prev, { role: "assistant", content: "" }]);
+      setChatMessages((prev) => [...prev, { role: "assistant", content: "" }]);
 
       let done = false;
       while (!done) {
         const { value, done: doneReading } = await reader.read();
         done = doneReading;
         const chunk = decoder.decode(value);
-        setChatMessages(prev => {
-          const lastIdx = prev.length - 1;
-          const updated = [...prev];
-          updated[lastIdx] = {
-            ...updated[lastIdx],
-            content: updated[lastIdx].content + chunk
-          };
-          return updated;
-        });
+        if (chunk) {
+          setChatMessages((prev) => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              content: updated[lastIdx].content + chunk,
+            };
+            return updated;
+          });
+        }
       }
-    } catch (err) {
-      console.error(err);
-      setChatMessages(prev => [...prev, { role: "assistant", content: "Sorry, an error occurred while processing your request." }]);
+    } catch {
+      setChatMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: "Unable to complete response. Please retry." },
+      ]);
     } finally {
       setIsChatLoading(false);
-      clearChatContext(); // Clear context after asking
+      setChatContext("");
+      setSelectedTextSnippet("");
     }
   };
 
+  const handleCopyMarkdown = () => {
+    if (!report) return;
+    navigator.clipboard.writeText(report);
+    setCopiedMd(true);
+    setTimeout(() => setCopiedMd(false), 2000);
+  };
+
+  const filteredHistory = useMemo(() => {
+    const q = historyFilter.trim().toLowerCase();
+    if (!q) return pastReports;
+    return pastReports.filter(
+      (r) =>
+        (r.domain || "").toLowerCase().includes(q) ||
+        (r.job_id || "").toLowerCase().includes(q)
+    );
+  }, [pastReports, historyFilter]);
+
+  const pipeline = useMemo(
+    () => derivePipelineTelemetry(liveLogs, status, Boolean(report)),
+    [liveLogs, status, report]
+  );
+
+  const PIPELINE_STEPS = [
+    { label: "Site & Vision", sub: "DOM + Viewports" },
+    { label: "Reviews & VoC", sub: "Entity-Matched" },
+    { label: "RAG Vault", sub: "100 Cases • 14 PDFs" },
+    {
+      label: "Synthesis",
+      sub: pipeline.currentSec > 0 ? `Section ${pipeline.currentSec}/7` : "7 Sections",
+    },
+    { label: "Citation Audit", sub: "Code-Verified" },
+  ];
+
+  // Shared Sidebar Content (Desktop Rail & Mobile Drawer)
+  const renderSidebarContent = () => (
+    <div className="flex flex-col h-full bg-zinc-50/90 dark:bg-zinc-950 border-r border-zinc-200/80 dark:border-zinc-800/80 select-none">
+      {/* Brand Bar */}
+      <div className="h-13 px-3.5 flex items-center justify-between border-b border-zinc-200/70 dark:border-zinc-800/70 shrink-0">
+        <button
+          type="button"
+          onClick={resetToComposer}
+          className="flex items-center gap-2.5 cursor-pointer group"
+        >
+          <div className="w-7 h-7 rounded-lg bg-zinc-900 dark:bg-zinc-100 flex items-center justify-center shadow-2xs">
+            <img
+              src="/logo.png"
+              alt="Steward"
+              className="w-4 h-4 object-contain invert dark:invert-0"
+            />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="font-bold tracking-tight text-sm text-zinc-950 dark:text-zinc-50">
+              STEWARD
+            </span>
+            <span className="text-[10px] font-mono font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+              v5.0
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setIsSidebarOpen(false);
+            setIsMobileSidebarOpen(false);
+          }}
+          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70 transition-colors cursor-pointer"
+          title="Collapse sidebar"
+        >
+          <PanelLeftClose className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Primary New Audit CTA */}
+      <div className="p-3 shrink-0">
+        <button
+          type="button"
+          onClick={resetToComposer}
+          className="w-full h-9 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 font-semibold text-xs flex items-center justify-between transition-all shadow-2xs cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <Plus className="w-3.5 h-3.5" />
+            New Forensic Audit
+          </span>
+          <span className="text-[10px] font-mono opacity-60">v5</span>
+        </button>
+      </div>
+
+      {/* Scrollable Middle: Active Report TOC + Past Audits */}
+      <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-5">
+        {/* Live Document Outline when viewing a report */}
+        {(status === "running" || status === "completed") && tocItems.length > 0 && (
+          <div className="space-y-1">
+            <div className="px-2 py-1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-zinc-400 dark:text-zinc-500 font-semibold">
+              <span>Report Outline</span>
+              <span>{tocItems.length} sec</span>
+            </div>
+            <div className="space-y-0.5">
+              {tocItems.map((item) => {
+                const isActive = activeTocId === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => scrollToSection(item.id)}
+                    title={item.fullTitle}
+                    className={`w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 transition-colors cursor-pointer ${
+                      isActive
+                        ? "bg-zinc-200/80 dark:bg-zinc-800/90 text-zinc-950 dark:text-zinc-100 font-medium"
+                        : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/40 dark:hover:bg-zinc-900 hover:text-zinc-900 dark:hover:text-zinc-200"
+                    }`}
+                  >
+                    <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400 shrink-0 w-6">
+                      {item.numLabel}
+                    </span>
+                    <span className="truncate">{item.shortTitle}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Audit Archive */}
+        <div className="space-y-2">
+          <div className="px-2 flex items-center justify-between">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 dark:text-zinc-500 font-semibold">
+              Audit Archive
+            </span>
+            {isUnlocked && (
+              <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-600">
+                {pastReports.length}
+              </span>
+            )}
+          </div>
+
+          {!isUnlocked ? (
+            <form
+              onSubmit={handleUnlockWorkspace}
+              className="p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 space-y-2"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                <Lock className="w-3 h-3 text-zinc-400" />
+                <span>Unlock History &amp; Credits</span>
+              </div>
+              <input
+                type="password"
+                placeholder="Enter Access Code"
+                value={accessCode}
+                onChange={(e) => {
+                  setAccessCode(e.target.value);
+                  setAccessCodeError(false);
+                }}
+                className="w-full h-8 px-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="submit"
+                disabled={isVerifyingKey || !accessCode.trim()}
+                className="w-full h-7 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {isVerifyingKey ? "Verifying..." : "Unlock Workspace"}
+              </button>
+            </form>
+          ) : (
+            <>
+              {pastReports.length > 4 && (
+                <div className="relative px-1">
+                  <Search className="w-3 h-3 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Filter audits..."
+                    value={historyFilter}
+                    onChange={(e) => setHistoryFilter(e.target.value)}
+                    className="w-full h-7 pl-7 pr-2 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-xs text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-400"
+                  />
+                </div>
+              )}
+
+              {filteredHistory.length === 0 ? (
+                <div className="px-2 py-6 text-center text-xs text-zinc-400 dark:text-zinc-600">
+                  No saved audits found.
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {filteredHistory.map((r) => {
+                    const isCurrent = jobId === r.job_id;
+                    const cleanName = formatDomainTitle(r.domain || r.job_id);
+                    return (
+                      <div
+                        key={r.job_id}
+                        onClick={() => viewPastReport(r)}
+                        className={`group flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                          isCurrent
+                            ? "bg-zinc-200/90 dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 font-medium"
+                            : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/50 dark:hover:bg-zinc-900"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 pr-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate">{cleanName}</span>
+                            {r.has_site_audit && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                                title="Includes Live Site & Vision Audit"
+                              />
+                            )}
+                          </div>
+                          <div className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500 mt-0.5">
+                            {new Date(r.created_at * 1000).toLocaleDateString("en-US", {
+                              month: "short",
+                              day: "numeric",
+                            })}{" "}
+                            · {r.job_id}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => deleteReport(e, r.job_id)}
+                          className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-rose-500/10 text-zinc-400 hover:text-rose-500 transition-all cursor-pointer"
+                          title="Delete report"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Sidebar Footer: Gateway Credit Telemetry & Theme */}
+      <div className="p-3 border-t border-zinc-200/70 dark:border-zinc-800/70 flex items-center justify-between gap-2 shrink-0">
+        {isUnlocked ? (
+          <div
+            className="flex items-center gap-2 min-w-0 flex-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-xs"
+            title={
+              aiCredits?.monthly
+                ? `Daily: $${aiCredits.daily?.remaining.toFixed(2)} / $${aiCredits.daily?.total.toFixed(2)}\nMonthly: $${aiCredits.monthly?.remaining.toFixed(2)} / $${aiCredits.monthly?.total.toFixed(2)}`
+                : "Gateway Quota Balance"
+            }
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                isAiCallActive || isUpdatingCredits ? "bg-emerald-500 animate-ping" : "bg-emerald-500"
+              }`}
+            />
+            <span className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">Credits</span>
+            <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100 ml-auto">
+              {aiCredits?.formatted ||
+                (aiCredits?.remaining !== undefined ? `$${aiCredits.remaining.toFixed(2)}` : "—")}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setIsUnlocked(false);
+                localStorage.removeItem("steward_access_code");
+              }}
+              title="Lock session / change access code"
+              className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer ml-0.5"
+            >
+              <Unlock className="w-3 h-3" />
+            </button>
+          </div>
+        ) : (
+          <div className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500 px-1 truncate">
+            Session Locked
+          </div>
+        )}
+        <ThemeToggle />
+      </div>
+    </div>
+  );
+
   return (
-    <main
-      className="min-h-screen h-screen max-h-screen overflow-hidden flex flex-col justify-between text-neutral-900 dark:text-neutral-100 selection:bg-emerald-500/30 dark:selection:bg-emerald-500/50 relative print:h-auto print:max-h-none print:overflow-visible print:bg-white transition-colors duration-300"
-      style={{
-        background: `
-          radial-gradient(circle at 0% 20%, var(--glow-cyan) 0%, transparent 55%),
-          radial-gradient(circle at 100% 20%, var(--glow-emerald) 0%, transparent 55%),
-          var(--background)
-        `
-      }}
-    >
-      {/* Tooltip for Follow-up */}
+    <main className="h-screen max-h-screen w-full overflow-hidden flex bg-studio-canvas text-zinc-900 dark:text-zinc-100 selection:bg-emerald-500/20 print:h-auto print:max-h-none print:overflow-visible print:block">
+      {/* Floating Highlight-to-Copilot Action Pill */}
       <div
-        className={`tooltip-container absolute z-50 transform -translate-x-1/2 transition-all duration-200 ${selectionRect ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pointer-events-none'}`}
+        className={`steward-selection-tooltip fixed z-50 -translate-x-1/2 transition-all duration-150 print:hidden ${
+          selectionRect ? "opacity-100 scale-100" : "opacity-0 scale-95 pointer-events-none"
+        }`}
         style={{
           top: selectionRect?.top ?? 0,
-          left: selectionRect?.left ?? 0
+          left: selectionRect?.left ?? 0,
         }}
       >
         <button
+          type="button"
           onMouseDown={(e) => {
             e.preventDefault();
             handleAskFollowUp();
           }}
-          className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs px-3 py-1.5 rounded-lg shadow-xl cursor-pointer"
+          className="flex items-center gap-1.5 bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 font-semibold text-xs px-3 py-1.5 rounded-full shadow-xl border border-zinc-800 dark:border-zinc-200 cursor-pointer hover:scale-[1.02] transition-transform"
         >
-          <MessageSquare className="w-3.5 h-3.5" /> Ask a follow up
+          <Sparkles className="w-3 h-3 text-emerald-400 dark:text-emerald-600" />
+          Ask Steward
         </button>
       </div>
 
-      {/* Top Navbar: Stable across all states, no layout shift or jitter */}
-      <header className="w-full max-w-[95%] 2xl:max-w-7xl mx-auto px-4 md:px-6 h-14 flex items-center justify-between shrink-0 print:hidden relative z-20">
-        <div className="flex items-center gap-3">
-          {appMode !== "initial" && status === "idle" ? (
-            <button
-              onClick={() => setAppMode("initial")}
-              className="flex items-center gap-2 text-sm font-semibold text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer group"
+      {/* Screenshot Lightbox Modal */}
+      <AnimatePresence>
+        {lightboxShot && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setLightboxShot(null)}
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 md:p-10 print:hidden"
+          >
+            <motion.div
+              initial={{ scale: 0.96, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.96, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-5xl w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
             >
-              <ArrowLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" />
-              <span className="font-black tracking-tight text-neutral-900 dark:text-white text-base">STEWARD<span className="text-xs text-neutral-500 ml-0.5">®</span></span>
-              <span className="text-neutral-300 dark:text-neutral-700">/</span>
-              <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                {appMode === "new" ? "New Report" : "Past Reports"}
-              </span>
-            </button>
-          ) : status !== "idle" ? (
-            <div className="flex items-center gap-3">
+              <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-mono text-zinc-200">
+                  <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>{lightboxShot.label}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLightboxShot(null)}
+                  className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="overflow-auto p-4 bg-zinc-900/60 flex justify-center">
+                <img
+                  src={lightboxShot.data_url}
+                  alt={lightboxShot.label}
+                  className="max-h-[78vh] w-auto rounded-lg border border-zinc-800 shadow-lg"
+                />
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Desktop Left Sidebar */}
+      <aside
+        className={`hidden md:block shrink-0 h-full transition-all duration-200 print:hidden ${
+          isSidebarOpen ? "w-66" : "w-0 overflow-hidden"
+        }`}
+      >
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Slide-Over Sidebar */}
+      <AnimatePresence>
+        {isMobileSidebarOpen && (
+          <div className="fixed inset-0 z-40 md:hidden flex print:hidden">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsMobileSidebarOpen(false)}
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ x: -280 }}
+              animate={{ x: 0 }}
+              exit={{ x: -280 }}
+              transition={{ type: "spring", damping: 28, stiffness: 320 }}
+              className="relative w-72 max-w-[85vw] h-full z-10"
+            >
+              {renderSidebarContent()}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Central Workspace Column */}
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden print:h-auto print:overflow-visible">
+        {/* Top Workspace Header */}
+        <header className="h-13 px-4 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/75 dark:bg-zinc-950/75 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 print:hidden z-20">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {!isSidebarOpen && (
               <button
-                onClick={() => { resetAnalysis(); setAppMode("initial"); }}
-                className="flex items-center gap-1.5 text-xs font-bold text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer mr-1"
+                type="button"
+                onClick={() => setIsSidebarOpen(true)}
+                className="hidden md:flex p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer"
+                title="Expand sidebar"
               >
-                <ArrowLeft className="w-3.5 h-3.5" /> STEWARD
+                <PanelLeftOpen className="w-4 h-4" />
               </button>
-              <span className="text-neutral-300 dark:text-neutral-700">|</span>
-              <div className="flex items-center gap-2 text-xs font-semibold">
+            )}
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(true)}
+              className="md:hidden p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900 cursor-pointer"
+              title="Open menu"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+
+            {status === "idle" ? (
+              <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                  Growth Forensics Studio
+                </span>
+                <span className="hidden sm:inline text-zinc-300 dark:text-zinc-700">/</span>
+                <span className="hidden sm:inline font-mono text-[11px]">
+                  Autonomous Live-Site &amp; Multimodal RAG Engine
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="font-semibold text-sm text-zinc-950 dark:text-zinc-50 truncate">
+                  {activeTargetLabel || formatDomainTitle(url)}
+                </span>
+
                 {status === "running" ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-500 animate-spin" />
-                    <span className="text-neutral-800 dark:text-neutral-200">Investigating...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-500" />
-                    <span className="text-neutral-800 dark:text-neutral-200">Analysis Complete</span>
-                  </>
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 shrink-0">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>
+                      {pipeline.currentSec > 0
+                        ? `Drafting Sec ${pipeline.currentSec}/7`
+                        : "Investigating"}
+                    </span>
+                  </span>
+                ) : status === "completed" ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 shrink-0">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                    <span>Verified Audit</span>
+                  </span>
+                ) : null}
+
+                {jobId && (
+                  <span className="hidden lg:inline font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
+                    #{jobId}
+                  </span>
                 )}
               </div>
-            </div>
-          ) : (
-            <div className="w-8 h-8" />
-          )}
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          {status !== "idle" && (
-            <>
-              {status === "running" && (
-                <button onClick={stopAnalysis} className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-900/50 rounded-lg transition-colors cursor-pointer">
-                  <Square className="w-3 h-3 fill-current" /> Stop
-                </button>
-              )}
-              {status === "completed" && (
-                <button
-                  onClick={() => {
-                    const oldTitle = document.title;
-                    document.title = `Steward Agent Report on ${url || 'Company'}`;
-                    window.print();
-                    document.title = oldTitle;
-                  }}
-                  className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-900/50 rounded-lg transition-colors shadow-xs cursor-pointer"
-                >
-                  <FileText className="w-3 h-3" /> PDF
-                </button>
-              )}
-              {jobId && (
-                <span className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400 bg-white/60 dark:bg-neutral-800/60 backdrop-blur-md px-2 py-1 rounded-md border border-neutral-200 dark:border-neutral-700">
-                  {jobId}
-                </span>
-              )}
-            </>
-          )}
-
-          {/* AI Credits Pill: Shown ONLY on the report generation page after access code is verified */}
-          {isGeneratingReport && (status === "running" || status === "completed") && (
-            <div
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 bg-white/80 dark:bg-neutral-800/80 backdrop-blur-md border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs shadow-xs transition-all animate-in fade-in select-none"
-              title={
-                aiCredits?.monthly
-                  ? `Daily Quota: $${aiCredits.daily?.remaining.toFixed(2)} / $${aiCredits.daily?.total.toFixed(2)} left\nMonthly Quota: $${aiCredits.monthly?.remaining.toFixed(2)} / $${aiCredits.monthly?.total.toFixed(2)} left`
-                  : "Remaining AI Credits"
-              }
-            >
-              <div className="flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span className="text-neutral-600 dark:text-neutral-400 font-medium whitespace-nowrap">
-                  Remaining AI Credit:
-                </span>
-                <span className="font-mono font-bold text-neutral-900 dark:text-neutral-100 whitespace-nowrap">
-                  {aiCredits?.formatted || (aiCredits?.remaining !== undefined ? `$${aiCredits.remaining.toFixed(2)}` : "$10.00")}
-                </span>
-              </div>
-
-              {(isAiCallActive || isUpdatingCredits) && (
-                <div className="flex items-center gap-1 pl-1.5 border-l border-neutral-200 dark:border-neutral-700 text-emerald-600 dark:text-emerald-400 font-medium animate-in fade-in shrink-0">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
-                  <span className="text-[10px] font-semibold tracking-wide uppercase hidden md:inline">Updating</span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* AI Credit Consumed Pill: Shown in RED at the top when report creation is finished */}
-          {(status === "completed" || creditsConsumed !== null) && (formattedConsumed || creditsConsumed !== null) && (
-            <div
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 bg-rose-50/90 dark:bg-rose-950/80 backdrop-blur-md border border-rose-300 dark:border-rose-800 rounded-xl text-xs shadow-xs transition-all animate-in fade-in select-none"
-              title="Total AI Credit Consumed"
-            >
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
-                <span className="text-rose-700 dark:text-rose-300 font-semibold whitespace-nowrap">
-                  AI Credit Consumed:
-                </span>
-                <span className="font-mono font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap">
-                  {formattedConsumed || (
-                    creditsConsumed !== null
-                      ? `$${Number(creditsConsumed) > 0 && Number(creditsConsumed) < 0.01 ? Number(creditsConsumed).toFixed(4) : Number(creditsConsumed).toFixed(2)}`
-                      : "$0.00"
-                  )}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Only show AI Model select in header during active report analysis or report viewing (not on setup page where dedicated card exists) */}
-          {(status === "running" || status === "completed") && (
-            <CustomModelSelect
-              value={aiModel}
-              onChange={handleModelChange}
-              deletedModels={deletedModels}
-              onDeleteModel={handleDeleteModel}
-              onRestoreModels={handleRestoreModels}
-            />
-          )}
-          <ThemeToggle />
-        </div>
-      </header>
-
-      {/* Main Viewport Content: Locked inside screen height without window scrolling */}
-      {status === "idle" && appMode === "initial" && (
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center -mt-8 gap-5 px-4 print:hidden animate-in fade-in duration-500">
-          <div className="flex items-center gap-4">
-            <img src="/logo.png" alt="Steward Icon" className="w-12 h-12 object-contain mix-blend-multiply dark:mix-blend-normal dark:invert dark:opacity-90" />
-            <h1 className="text-5xl md:text-6xl font-black tracking-tight text-neutral-900 dark:text-white flex items-start">
-              STEWARD<span className="text-2xl md:text-3xl text-neutral-600 dark:text-neutral-400 mt-1 ml-1">®</span>
-            </h1>
+            )}
           </div>
-          <p className="text-xs md:text-sm font-mono text-neutral-600 dark:text-neutral-400 font-medium tracking-widest text-center">
-            We Craft Digital Experiences
-          </p>
 
-          <div className="flex flex-col items-center justify-center gap-3.5 mt-4 w-full max-w-sm">
-            <button 
-              onClick={() => setAppMode("new")}
-              className="bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 hover:bg-neutral-800 dark:hover:bg-neutral-200 font-bold py-3.5 px-8 rounded-2xl flex items-center justify-center gap-3 transition-all active:scale-[0.98] shadow-xl text-base w-full cursor-pointer"
-            >
-              <FileText className="w-5 h-5" /> Generate New Report
-            </button>
-            <button 
-              onClick={() => setAppMode("past")}
-              className="bg-white/60 dark:bg-neutral-900/60 backdrop-blur-2xl border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-white hover:bg-white dark:hover:bg-neutral-800 font-bold py-3.5 px-8 rounded-2xl flex items-center justify-center gap-3 transition-all active:scale-[0.98] shadow-lg text-base w-full cursor-pointer"
-            >
-              <Globe className="w-5 h-5" /> View Past Reports
-            </button>
-          </div>
-        </div>
-      )}
-
-      {status === "idle" && appMode === "new" && (
-        <div className="flex-1 min-h-0 flex items-center justify-center px-4 md:px-6 py-2 overflow-y-auto print:hidden">
-          <div className="grid md:grid-cols-2 gap-8 lg:gap-12 items-center max-w-5xl w-full">
-            <div className="space-y-4 animate-in fade-in duration-500">
-              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Autonomous Growth Forensics
-              </div>
-              <h2 className="text-3xl lg:text-4xl xl:text-5xl font-black tracking-tight leading-[1.1] text-neutral-900 dark:text-white">
-                Uncover hidden <br />
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-500 to-cyan-500">revenue leaks.</span>
-              </h2>
-              <p className="text-sm md:text-base text-neutral-600 dark:text-neutral-400 leading-relaxed max-w-md font-medium">
-                Steward autonomously scours the web, app reviews, and statistical data to generate deeply cited, academic-grade growth reports for your product.
-              </p>
-              <div className="flex flex-wrap gap-2 pt-1 text-xs text-neutral-500 dark:text-neutral-400 font-mono">
-                <span className="px-2.5 py-1 rounded-md bg-white/40 dark:bg-neutral-800/40 border border-neutral-200/60 dark:border-neutral-700/60 shadow-2xs">✓ 7-Section Executive Report</span>
-                <span className="px-2.5 py-1 rounded-md bg-white/40 dark:bg-neutral-800/40 border border-neutral-200/60 dark:border-neutral-700/60 shadow-2xs">✓ Multi-Source Cites</span>
-              </div>
-            </div>
-
-            {!isAuthenticated ? (
-              <form onSubmit={handleAuthenticate} className="bg-white/70 dark:bg-neutral-900/70 backdrop-blur-2xl border border-white/80 dark:border-neutral-800 rounded-2xl p-5 md:p-6 shadow-2xl animate-in fade-in duration-500 flex flex-col gap-3.5 relative overflow-hidden">
-                <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-emerald-400 to-cyan-400 opacity-90" />
-
-                <div className="space-y-1.5">
-                  <label className="text-sm font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-2">
-                    <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-500" /> Target Website, Product, or Brand Name *
-                  </label>
-                  <input required type="text" placeholder="e.g., https://example.com or Nike" value={url} onChange={(e) => setUrl(e.target.value)} className="w-full bg-white/80 dark:bg-neutral-800/80 border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-all shadow-xs" />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-2">
-                      <PlaySquare className="w-4 h-4 text-emerald-600 dark:text-emerald-500" /> Play Store URL
-                    </label>
-                    <input type="url" placeholder="Optional" value={playStore} onChange={(e) => setPlayStore(e.target.value)} className="w-full bg-white/80 dark:bg-neutral-800/80 border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-all shadow-xs" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-2">
-                      <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-500" /> App Store URL
-                    </label>
-                    <input type="url" placeholder="Optional" value={appStore} onChange={(e) => setAppStore(e.target.value)} className="w-full bg-white/80 dark:bg-neutral-800/80 border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-all shadow-xs" />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-sm font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-500" /> Additional Context (Optional)
-                  </label>
-                  <textarea rows={2} placeholder="Specific focus areas, ICP, target competitors..." value={context} onChange={(e) => setContext(e.target.value)} className="w-full bg-white/80 dark:bg-neutral-800/80 border border-neutral-200 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 transition-all resize-none shadow-xs" />
-                </div>
-
-                <div className="space-y-1.5 pt-1 border-t border-neutral-200/80 dark:border-neutral-800">
-                  <label className="text-sm font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-2">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-600 dark:text-emerald-500"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                    Access Code *
-                  </label>
-                  <div className="relative">
-                    <input
-                      required
-                      type={showAccessCode ? "text" : "password"}
-                      placeholder="Required to generate report"
-                      value={accessCode}
-                      onChange={(e) => { setAccessCode(e.target.value); setAccessCodeError(false); }}
-                      className={`w-full bg-white/80 dark:bg-neutral-800/80 border rounded-lg pl-3 pr-10 py-2 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 transition-all shadow-xs ${accessCodeError ? 'border-rose-500 text-rose-500 animate-shake focus:border-rose-500 focus:ring-rose-500/50' : 'border-neutral-200 dark:border-neutral-700 focus:border-emerald-500'}`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowAccessCode(!showAccessCode)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 p-1 transition-colors cursor-pointer"
-                      title={showAccessCode ? "Hide access code" : "Show access code"}
-                      aria-label={showAccessCode ? "Hide access code" : "Show access code"}
-                    >
-                      {showAccessCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                  {accessCodeError && (
-                    <p className="text-rose-500 text-xs mt-0.5 px-1 animate-in fade-in">Invalid access code. Please try again.</p>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isAuthenticating}
-                  className="w-full bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 hover:bg-neutral-800 dark:hover:bg-neutral-200 font-bold py-2.5 px-5 rounded-xl flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-md disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer text-sm mt-1"
-                >
-                  {isAuthenticating ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Authenticating...</span>
-                    </>
-                  ) : (
-                    <>
-                      <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                      <span>Authenticate</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </form>
-            ) : (
-              <div className="bg-white/70 dark:bg-neutral-900/70 backdrop-blur-2xl border border-white/80 dark:border-neutral-800 rounded-2xl p-5 md:p-6 shadow-2xl animate-in fade-in duration-500 flex flex-col gap-4 relative">
-                <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-400 to-cyan-400 opacity-90 rounded-t-2xl" />
-
-                <div className="flex items-center justify-between pb-2 border-b border-neutral-200/80 dark:border-neutral-800">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-                      Authenticated
+          {/* Right Header Controls */}
+          <div className="flex items-center gap-2 shrink-0">
+            {(status === "running" || status === "completed") && (
+              <>
+                {wordCount > 0 && (
+                  <div className="hidden xl:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-zinc-100/80 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 text-[11px] font-mono text-zinc-600 dark:text-zinc-400">
+                    <span>{wordCount.toLocaleString()} words</span>
+                    <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                    <span className="text-emerald-600 dark:text-emerald-400">
+                      {citationCount} cites
                     </span>
                   </div>
-                  <span className="text-xs font-mono font-medium text-neutral-500 dark:text-neutral-400 truncate max-w-[200px]" title={url}>
-                    {url}
-                  </span>
-                </div>
+                )}
 
-                <div className="space-y-1">
-                  <h3 className="text-lg font-bold text-neutral-900 dark:text-white">
-                    Choose AI Model for Growth Report
-                  </h3>
-                  <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                    By default, <span className="font-semibold text-neutral-900 dark:text-neutral-200">Gemini 3.6 Flash</span> is selected. Choose an alternative model or proceed with the recommended default.
-                  </p>
-                </div>
+                {(status === "completed" || creditsConsumed !== null) &&
+                  (formattedConsumed || creditsConsumed !== null) && (
+                    <div
+                      className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100/80 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-[11px] font-mono"
+                      title="AI Gateway Spend for this Audit"
+                    >
+                      <span className="text-zinc-500">Spend</span>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                        {formattedConsumed ||
+                          (creditsConsumed !== null ? `$${Number(creditsConsumed).toFixed(2)}` : "$0.00")}
+                      </span>
+                    </div>
+                  )}
 
-                <div className="p-3 bg-neutral-50 dark:bg-neutral-950/50 border border-neutral-200/80 dark:border-neutral-800 rounded-xl space-y-2">
-                  <label className="text-xs font-bold text-neutral-700 dark:text-neutral-300 flex items-center justify-between">
-                    <span>Selected Frontier Model</span>
-                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono">15-20 Page Calibrated</span>
+                {status === "running" && (
+                  <button
+                    type="button"
+                    onClick={stopAnalysis}
+                    className="h-8 px-2.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/25 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Square className="w-3 h-3 fill-current" />
+                    <span>Stop</span>
+                  </button>
+                )}
+
+                {report && (
+                  <button
+                    type="button"
+                    onClick={handleCopyMarkdown}
+                    className="h-8 px-2.5 rounded-lg border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    title="Copy raw Markdown"
+                  >
+                    {copiedMd ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                        <span className="hidden sm:inline">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                        <span className="hidden sm:inline">Markdown</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {status === "completed" && report && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const oldTitle = document.title;
+                      document.title = `Steward Growth Audit — ${activeTargetLabel || url || "Report"}`;
+                      window.print();
+                      document.title = oldTitle;
+                    }}
+                    className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>PDF</span>
+                  </button>
+                )}
+
+                <CustomModelSelect
+                  value={aiModel}
+                  onChange={handleModelChange}
+                  deletedModels={deletedModels}
+                  onDeleteModel={handleDeleteModel}
+                  onRestoreModels={handleRestoreModels}
+                />
+
+                <button
+                  type="button"
+                  onClick={() => setIsCopilotOpen(!isCopilotOpen)}
+                  className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    isCopilotOpen
+                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400"
+                      : "bg-white dark:bg-zinc-900 border-zinc-200/80 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                  }`}
+                  title="Toggle Ask Steward Copilot"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Copilot</span>
+                </button>
+              </>
+            )}
+
+            {!isSidebarOpen && <ThemeToggle />}
+          </div>
+        </header>
+
+        {/* IDLE MODE: Single-Step Command Deck Composer */}
+        {status === "idle" && (
+          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-8 md:py-12 print:hidden">
+            <div className="max-w-3xl mx-auto space-y-8">
+              {/* Editorial Header */}
+              <div className="space-y-3 text-center sm:text-left">
+                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-zinc-900/5 dark:bg-white/5 border border-zinc-200 dark:border-zinc-800 text-[11px] font-mono text-zinc-600 dark:text-zinc-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span>Live Product Crawler · Vision UX · 100+ RAG Cases · 14 Playbooks</span>
+                </div>
+                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50 leading-[1.15]">
+                  Uncover hidden revenue leaks across any live product.
+                </h1>
+                <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 max-w-2xl leading-relaxed">
+                  Enter a product URL or brand name. Steward crawls key funnel &amp; pricing pages,
+                  inspects desktop and mobile viewports via Vision AI, and synthesizes a
+                  code-verified 7-section executive growth audit.
+                </p>
+              </div>
+
+              {/* Unified Command Deck Form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void startAnalysis();
+                }}
+                className="rounded-2xl border border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/90 shadow-xl shadow-zinc-950/5 dark:shadow-black/30 overflow-visible transition-all"
+              >
+                {/* URL Input Area */}
+                <div className="p-4 sm:p-5 space-y-3">
+                  <label className="block text-[11px] font-mono uppercase tracking-wider font-semibold text-zinc-400 dark:text-zinc-500">
+                    Target Product URL or Brand
                   </label>
-                  <div className="w-full">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-zinc-800/90 border border-zinc-200/70 dark:border-zinc-700/70 flex items-center justify-center shrink-0">
+                      <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    </div>
+                    <input
+                      required
+                      type="text"
+                      placeholder="https://cal.com, https://linear.app, or Brand Name..."
+                      value={url}
+                      onChange={(e) => setUrl(e.target.value)}
+                      className="w-full bg-transparent text-base sm:text-lg font-medium text-zinc-950 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Quick Sample Pills + Advanced Toggle */}
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 dark:border-zinc-800/70">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-zinc-400 dark:text-zinc-500 mr-1">Try:</span>
+                      {QUICK_TARGETS.map((qt) => (
+                        <button
+                          key={qt.value}
+                          type="button"
+                          onClick={() => setUrl(qt.value)}
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-mono border transition-colors cursor-pointer ${
+                            url === qt.value
+                              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400"
+                              : "bg-zinc-50 dark:bg-zinc-950/60 border-zinc-200/80 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700"
+                          }`}
+                        >
+                          {qt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedInputs(!showAdvancedInputs)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>App Links &amp; Focus Context</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          showAdvancedInputs ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Collapsible Optional Inputs */}
+                  <AnimatePresence initial={false}>
+                    {showAdvancedInputs && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: "auto", opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="pt-3 space-y-3 border-t border-zinc-100 dark:border-zinc-800/70">
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400 flex items-center justify-between">
+                                <span>Google Play Store URL</span>
+                                <span className="text-[10px] font-mono text-zinc-400">
+                                  Auto-detected if blank
+                                </span>
+                              </label>
+                              <input
+                                type="url"
+                                placeholder="https://play.google.com/store/apps/..."
+                                value={playStore}
+                                onChange={(e) => setPlayStore(e.target.value)}
+                                className="w-full h-9 px-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-emerald-500"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400 flex items-center justify-between">
+                                <span>Apple App Store URL</span>
+                                <span className="text-[10px] font-mono text-zinc-400">
+                                  Auto-detected if blank
+                                </span>
+                              </label>
+                              <input
+                                type="url"
+                                placeholder="https://apps.apple.com/us/app/..."
+                                value={appStore}
+                                onChange={(e) => setAppStore(e.target.value)}
+                                className="w-full h-9 px-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-emerald-500"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                              Strategic Context / Hypothesis Focus (Optional)
+                            </label>
+                            <textarea
+                              rows={2}
+                              placeholder="e.g., Focus on self-serve PLG activation, enterprise demo conversion, or annual plan upgrade mix..."
+                              value={context}
+                              onChange={(e) => setContext(e.target.value)}
+                              className="w-full p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-emerald-500 resize-none"
+                            />
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                {/* Bottom Action & Engine Bar */}
+                <div className="px-4 sm:px-5 py-3 bg-zinc-50/90 dark:bg-zinc-950/70 border-t border-zinc-200/80 dark:border-zinc-800 rounded-b-2xl flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
                     <CustomModelSelect
                       value={aiModel}
                       onChange={handleModelChange}
                       deletedModels={deletedModels}
                       onDeleteModel={handleDeleteModel}
                       onRestoreModels={handleRestoreModels}
+                      align="left"
+                    />
+
+                    {/* Reasoning Depth Selector */}
+                    <div
+                      className="h-8 p-0.5 rounded-lg bg-zinc-200/70 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center text-[11px] font-mono"
+                      title="Model Reasoning Effort"
+                    >
+                      {(["low", "medium", "high"] as const).map((lvl) => (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => setReasoningEffort(lvl)}
+                          className={`px-2 py-1 rounded-md capitalize transition-all cursor-pointer ${
+                            reasoningEffort === lvl
+                              ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-zinc-100 font-semibold shadow-2xs"
+                              : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+                          }`}
+                        >
+                          {lvl === "medium" ? "Med" : lvl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                    {!isUnlocked ? (
+                      <div className="relative flex-1 sm:w-44">
+                        <input
+                          required
+                          type={showAccessCode ? "text" : "password"}
+                          placeholder="Access Code *"
+                          value={accessCode}
+                          onChange={(e) => {
+                            setAccessCode(e.target.value);
+                            setAccessCodeError(false);
+                          }}
+                          className={`w-full h-9 pl-3 pr-8 rounded-lg bg-white dark:bg-zinc-900 border text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none transition-all ${
+                            accessCodeError
+                              ? "border-rose-500 text-rose-500 animate-shake"
+                              : "border-zinc-200 dark:border-zinc-800 focus:border-emerald-500"
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAccessCode(!showAccessCode)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                        >
+                          {showAccessCode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="hidden md:inline-flex items-center gap-1 text-[11px] font-mono text-emerald-600 dark:text-emerald-400 mr-1">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        Authorized
+                      </span>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={isStartingAnalysis || !url.trim()}
+                      className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-2 shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                    >
+                      {isStartingAnalysis ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Launching...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Run Forensic Audit</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </form>
+
+              {accessCodeError && (
+                <p className="text-xs text-rose-500 font-medium -mt-5 px-1">
+                  Invalid Access Code. Please verify your workspace access key and retry.
+                </p>
+              )}
+
+              {/* 4-Card Architectural Capability Grid */}
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  {
+                    icon: Globe,
+                    title: "Live Funnel Crawl",
+                    desc: "Audits homepage, /pricing, /signup & /enterprise DOM, forms, SSO, CTAs, and Martech tags.",
+                  },
+                  {
+                    icon: Camera,
+                    title: "Desktop & Mobile Vision",
+                    desc: "Captures 1440px & 390px Chromium viewports to detect hierarchy clutter and mobile clipping.",
+                  },
+                  {
+                    icon: BookOpen,
+                    title: "Multimodal RAG Vault",
+                    desc: "100 Growth.Design/Reforge/CRO cases + 14 institutional benchmark playbooks (12k+ chunks).",
+                  },
+                  {
+                    icon: ShieldCheck,
+                    title: "Verified Citations",
+                    desc: "Code-validated inline footnotes & deterministic Evidence Ledger with zero signal drift.",
+                  },
+                ].map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <div
+                      key={card.title}
+                      className="p-4 rounded-xl border border-zinc-200/80 dark:border-zinc-800/80 bg-white/70 dark:bg-zinc-900/50 space-y-2"
+                    >
+                      <div className="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center">
+                        <Icon className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      </div>
+                      <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        {card.title}
+                      </h3>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                        {card.desc}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Recent Audits Quick Strip */}
+              {isUnlocked && pastReports.length > 0 && (
+                <div className="space-y-2.5 pt-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-mono uppercase tracking-wider font-semibold text-zinc-400 dark:text-zinc-500">
+                      Recent Deliverables
+                    </span>
+                  </div>
+                  <div className="grid sm:grid-cols-3 gap-2.5">
+                    {pastReports.slice(0, 3).map((r) => (
+                      <button
+                        key={r.job_id}
+                        type="button"
+                        onClick={() => viewPastReport(r)}
+                        className="group p-3.5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 hover:border-emerald-500/40 text-left transition-all flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate flex items-center gap-1.5">
+                            <span>{formatDomainTitle(r.domain || r.job_id)}</span>
+                            {r.has_site_audit && (
+                              <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                                V5
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] font-mono text-zinc-400 mt-0.5">
+                            {new Date(r.created_at * 1000).toLocaleDateString()} · #{r.job_id}
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-zinc-400 group-hover:text-emerald-500 group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ERROR / MODEL RECOVERY STATE */}
+        {(status === "error" || status === "failed") && (
+          <div className="flex-1 flex items-center justify-center p-4 print:hidden">
+            <div className="max-w-md w-full rounded-2xl border border-rose-500/30 bg-white dark:bg-zinc-900 p-6 shadow-xl space-y-5">
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base font-bold text-zinc-950 dark:text-zinc-50">
+                    {isModelNotFoundError ? "Selected Model Unavailable" : "Audit Execution Interrupted"}
+                  </h3>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    {isModelNotFoundError
+                      ? `The gateway could not route "${failedModel || aiModel}". Hide it or switch to another verified model below.`
+                      : connectionErrorDetail ||
+                        "An unexpected interruption occurred during synthesis. Select an alternative model or retry."}
+                  </p>
+                </div>
+              </div>
+
+              {status === "failed" && (
+                <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-zinc-500">Failed Model</span>
+                    <span className="font-mono font-semibold text-rose-500">
+                      {failedModel || aiModel}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <CustomModelSelect
+                      value={aiModel}
+                      onChange={handleModelChange}
+                      deletedModels={deletedModels}
+                      onDeleteModel={handleDeleteModel}
+                      onRestoreModels={handleRestoreModels}
+                      align="left"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteModel(failedModel || aiModel)}
+                      className="h-8 px-2.5 rounded-lg border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Hide Failed
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void startAnalysis(aiModel)}
+                  className="flex-1 h-9 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Retry Audit
+                </button>
+                <button
+                  type="button"
+                  onClick={resetToComposer}
+                  className="h-9 px-4 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                >
+                  Back
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* RUNNING / COMPLETED REPORT WORKSPACE */}
+        {(status === "running" || status === "completed") && (
+          <div className="flex-1 min-h-0 flex overflow-hidden print:block print:h-auto print:overflow-visible">
+            {/* Report + Telemetry Center Pane */}
+            <div
+              ref={reportScrollRef}
+              className="flex-1 min-w-0 h-full overflow-y-auto px-4 sm:px-6 lg:px-10 py-6 space-y-5 print:p-0 print:overflow-visible"
+            >
+              {/* 5-Stage Telemetry & Live Activity Drawer */}
+              <div className="max-w-4xl mx-auto rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/90 overflow-hidden shadow-2xs print:hidden">
+                {/* Progress Bar */}
+                {status === "running" && (
+                  <div className="h-1 w-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-500 transition-all duration-500"
+                      style={{ width: `${pipeline.pct}%` }}
                     />
                   </div>
-                </div>
-
-                <div className="pt-1 flex flex-col gap-2">
-                  <button
-                    type="button"
-                    disabled={isStartingAnalysis}
-                    onClick={() => startAnalysis()}
-                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-5 rounded-xl flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer text-sm"
-                  >
-                    {isStartingAnalysis ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Launching Analysis...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-4 h-4" />
-                        <span>Start Growth Report Generation</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsAuthenticated(false)}
-                    className="text-xs text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors py-1 cursor-pointer text-center"
-                  >
-                    ← Edit Target Details or Access Code
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {status === "idle" && appMode === "past" && (
-        <div className="flex-1 min-h-0 flex flex-col justify-center max-w-4xl w-full mx-auto px-4 py-2 gap-3 print:hidden animate-in fade-in duration-500">
-          <div className="flex items-center gap-3 bg-white/70 dark:bg-neutral-900/70 backdrop-blur-2xl border border-white/80 dark:border-neutral-800 rounded-2xl p-4 shadow-xl w-full">
-            <div className="relative flex-1">
-              <input 
-                type={showAccessCode ? "text" : "password"} 
-                placeholder="Enter Access Code to view past reports"
-                value={accessCode}
-                onChange={(e) => { setAccessCode(e.target.value); setAccessCodeError(false); }}
-                className={`w-full bg-white/80 dark:bg-neutral-800/80 border rounded-xl pl-4 pr-11 py-2.5 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 transition-all shadow-xs ${accessCodeError ? 'border-rose-500 text-rose-500 animate-shake focus:border-rose-500 focus:ring-rose-500/50' : 'border-neutral-200 dark:border-neutral-700 focus:border-emerald-500'}`}
-              />
-              <button
-                type="button"
-                onClick={() => setShowAccessCode(!showAccessCode)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 p-1 transition-colors cursor-pointer"
-                title={showAccessCode ? "Hide access code" : "Show access code"}
-                aria-label={showAccessCode ? "Hide access code" : "Show access code"}
-              >
-                {showAccessCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-            <button 
-              onClick={() => fetchPastReports(false)}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 px-6 rounded-xl flex items-center justify-center gap-2 transition-all shadow-md whitespace-nowrap text-sm cursor-pointer"
-            >
-              Fetch Reports
-            </button>
-          </div>
-          {accessCodeError && (
-            <p className="text-rose-500 text-xs px-2 animate-in fade-in">Invalid access code. Please try again.</p>
-          )}
-
-          <div className="bg-white/70 dark:bg-neutral-900/70 backdrop-blur-2xl border border-white/80 dark:border-neutral-800 rounded-2xl shadow-xl overflow-hidden w-full max-h-[calc(100vh-190px)] flex flex-col">
-            {pastReports.length === 0 ? (
-              <div className="p-10 text-center text-neutral-500 font-medium text-sm">
-                {accessCode ? "No past reports found for this access code." : "Enter your access code above and click Fetch Reports."}
-              </div>
-            ) : (
-              <div className="divide-y divide-neutral-200 dark:divide-neutral-800 overflow-y-auto flex-1">
-                {pastReports.map((r) => (
-                  <div key={r.job_id} className="flex items-center justify-between p-4 gap-4 hover:bg-white/40 dark:hover:bg-neutral-800/40 transition-colors">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-base font-bold text-neutral-900 dark:text-white capitalize truncate">
-                        {r.domain || r.job_id}
-                      </div>
-                      <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 flex items-center gap-2">
-                        <span className="font-mono text-[11px] bg-neutral-200/80 dark:bg-neutral-800/80 px-2 py-0.5 rounded-md">{r.job_id}</span>
-                        • {new Date(r.created_at * 1000).toLocaleDateString()}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button 
-                        onClick={() => viewPastReport(r.job_id)}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-1.5 px-4 rounded-lg transition-all shadow-xs text-xs cursor-pointer"
-                      >
-                        View
-                      </button>
-                      <button 
-                        onClick={() => deleteReport(r.job_id)}
-                        className="text-neutral-500 hover:text-rose-600 dark:hover:text-rose-400 font-bold py-1.5 px-3 rounded-lg transition-all text-xs cursor-pointer"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {(status === "error" || status === "failed") && (
-        <div className="flex-1 flex items-center justify-center px-4 print:hidden animate-in fade-in duration-300">
-          <div className="flex flex-col items-center justify-center text-center gap-5 p-6 md:p-8 bg-white/80 dark:bg-neutral-900/80 backdrop-blur-2xl border border-rose-200 dark:border-rose-900/50 rounded-2xl max-w-lg w-full mx-auto shadow-2xl">
-            <div className="w-14 h-14 bg-rose-100 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 rounded-full flex items-center justify-center shadow-inner">
-              <AlertTriangle className="w-7 h-7" />
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-[11px] font-mono font-semibold">
-                {isModelNotFoundError ? "Model Not Found" : "Generation Error"}
-              </div>
-              <h3 className="text-xl font-bold text-neutral-900 dark:text-white">
-                {isModelNotFoundError ? "Model Unavailable" : "Report Generation Halted"}
-              </h3>
-              <p className="text-xs text-neutral-600 dark:text-neutral-400 max-w-md mx-auto">
-                {isModelNotFoundError
-                  ? `The AI gateway could not find or run "${failedModel || aiModel}". You can permanently delete this model and retry right now with another model.`
-                  : (liveLogs
-                      ? "An error occurred during report generation. You can retry immediately with another model below."
-                      : (connectionErrorDetail
-                          ? `We couldn't connect to the Steward analysis engine (${connectionErrorDetail}). Verify backend & tunnel connectivity and try again.`
-                          : "We couldn't connect to the Steward analysis engine. Please try again."))}
-              </p>
-            </div>
-
-            {/* Model Not Found / Job Failure Remediation Box (only shown when a backend job actually failed, not on connection/network errors) */}
-            {status === "failed" && (
-            <div className="w-full bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200/80 dark:border-rose-900/40 rounded-xl p-3.5 space-y-3 text-left">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-neutral-700 dark:text-neutral-300">
-                  Failed Model:
-                </span>
-                <span className="font-mono text-rose-600 dark:text-rose-400 font-bold">
-                  {failedModel || aiModel}
-                </span>
-              </div>
-
-              {/* Delete model permanently button */}
-              <button
-                type="button"
-                onClick={() => handleDeleteModel(failedModel || aiModel)}
-                className="w-full py-2 px-3 bg-white dark:bg-neutral-800 border border-rose-300 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Permanently Delete &quot;{failedModel || aiModel}&quot; from Choices
-              </button>
-
-              {/* Choose alternative model */}
-              <div className="pt-2 border-t border-rose-200/60 dark:border-rose-900/30 space-y-1.5">
-                <label className="text-[11px] font-bold text-neutral-700 dark:text-neutral-300">
-                  Select Alternative Model to Retry:
-                </label>
-                <div className="w-full">
-                  <CustomModelSelect
-                    value={aiModel}
-                    onChange={handleModelChange}
-                    deletedModels={deletedModels}
-                    onDeleteModel={handleDeleteModel}
-                    onRestoreModels={handleRestoreModels}
-                  />
-                </div>
-              </div>
-            </div>
-            )}
-
-            {/* Retry CTA */}
-            <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full">
-              <button
-                type="button"
-                disabled={isStartingAnalysis}
-                onClick={() => retryAnalysisWithModel(aiModel)}
-                className="flex-1 w-full py-2.5 px-5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
-              >
-                {isStartingAnalysis ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <RotateCcw className="w-3.5 h-3.5" />
                 )}
-                <span>Retry Generation with Selected Model</span>
-              </button>
 
-              <button
-                type="button"
-                onClick={resetAnalysis}
-                className="py-2.5 px-4 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 border border-neutral-200 dark:border-neutral-700 font-semibold text-xs rounded-xl transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                <div className="p-3 sm:px-4 flex flex-wrap items-center justify-between gap-3">
+                  {/* Pipeline Steps */}
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    {PIPELINE_STEPS.map((st, idx) => {
+                      const isDone = pipeline.activeStep > idx || status === "completed";
+                      const isCurrent = status === "running" && pipeline.activeStep === idx;
+                      return (
+                        <React.Fragment key={st.label}>
+                          <div
+                            className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] transition-colors ${
+                              isCurrent
+                                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold border border-emerald-500/25"
+                                : isDone
+                                ? "text-zinc-700 dark:text-zinc-300 font-medium"
+                                : "text-zinc-400 dark:text-zinc-600"
+                            }`}
+                          >
+                            {isCurrent ? (
+                              <Loader2 className="w-3 h-3 animate-spin text-emerald-500 shrink-0" />
+                            ) : isDone ? (
+                              <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
+                            ) : (
+                              <span className="w-1.5 h-1.5 rounded-full bg-zinc-300 dark:bg-zinc-700 shrink-0" />
+                            )}
+                            <span>{st.label}</span>
+                          </div>
+                          {idx < PIPELINE_STEPS.length - 1 && (
+                            <ChevronRight className="w-3 h-3 text-zinc-300 dark:text-zinc-700 hidden sm:block" />
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
 
-      {(status === "running" || status === "completed") && (
-        <div className="flex-1 min-h-0 grid lg:grid-cols-3 gap-4 w-full max-w-[98%] 2xl:max-w-7xl mx-auto px-4 overflow-hidden pb-2 print:m-0 print:p-0 print:h-auto print:max-h-none print:overflow-visible">
-          {/* Left 2 Cols: Report + Logs */}
-          <div className="lg:col-span-2 flex flex-col gap-3 h-full overflow-hidden print:overflow-visible">
-            <details
-              open={isLogsOpen}
-              onToggle={(e) => setIsLogsOpen(e.currentTarget.open)}
-              className="group bg-white/80 dark:bg-neutral-900/80 backdrop-blur-xl border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden shadow-sm transition-all shrink-0 print:hidden"
-            >
-              <summary className="px-4 py-2.5 cursor-pointer flex items-center justify-between list-none hover:bg-white dark:hover:bg-neutral-900 transition-colors">
-                <div className="flex items-center gap-2.5">
-                  <Terminal className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-500" />
-                  <span className="text-xs font-bold text-neutral-700 dark:text-neutral-300">
-                    {status === "running" ? "Agent Activity Log (Live)" : "View Agent Activity Log"}
-                  </span>
-                  {status === "running" && (
-                    <div className="flex gap-1 ml-1.5">
-                      <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />
-                      <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse [animation-delay:0.2s]" />
-                      <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse [animation-delay:0.4s]" />
-                    </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsLogsOpen(!isLogsOpen)}
+                    className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800/90 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 text-[11px] font-mono text-zinc-700 dark:text-zinc-300 transition-colors cursor-pointer"
+                  >
+                    <Terminal className="w-3 h-3 text-emerald-500" />
+                    <span>Logs</span>
+                    <ChevronDown
+                      className={`w-3 h-3 transition-transform ${isLogsOpen ? "rotate-180" : ""}`}
+                    />
+                  </button>
+                </div>
+
+                <AnimatePresence initial={false}>
+                  {isLogsOpen && (
+                    <motion.div
+                      initial={{ height: 0 }}
+                      animate={{ height: "auto" }}
+                      exit={{ height: 0 }}
+                      transition={{ duration: 0.16 }}
+                      className="overflow-hidden border-t border-zinc-200 dark:border-zinc-800"
+                    >
+                      <div className="p-3.5 max-h-52 overflow-y-auto bg-zinc-950 font-mono text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap">
+                        {liveLogs || "Initializing Steward V5.0 autonomous research loop..."}
+                        <div ref={logsEndRef} />
+                      </div>
+                    </motion.div>
                   )}
-                </div>
-                <div className="text-neutral-500 group-open:rotate-180 transition-transform duration-200">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
-                </div>
-              </summary>
-              <div className="border-t border-neutral-200 dark:border-neutral-800 p-3 max-h-[200px] overflow-y-auto font-mono text-[11px] text-emerald-400 bg-neutral-900 whitespace-pre-wrap leading-relaxed shadow-inner">
-                {liveLogs || "Initializing autonomous loop..."}
-                <div ref={logsEndRef} />
+                </AnimatePresence>
               </div>
-            </details>
 
-            <div
-              ref={reportRef}
-              onMouseUp={handleMouseUp}
-              className="flex-1 bg-white dark:bg-neutral-900 text-black dark:text-neutral-100 border border-neutral-200 dark:border-neutral-800 rounded-2xl flex flex-col shadow-xl overflow-hidden print:shadow-none print:border-none print:m-0 print:rounded-none print:overflow-visible"
-            >
-              <div className="hidden print:flex bg-gradient-to-r from-emerald-900 to-emerald-800 p-8 rounded-t-2xl mb-8 items-end justify-between border-b-4 border-emerald-500">
-                <div className="flex items-center gap-5">
-                  <img src="/logo.png" alt="Steward Icon" className="w-12 h-12 object-contain" />
-                  <div>
-                    <h1 className="text-4xl font-black tracking-tight text-white leading-none">STEWARD<span className="text-xl text-emerald-400 ml-1">®</span></h1>
-                    <p className="text-sm font-mono text-emerald-200/90 tracking-widest font-bold uppercase mt-1">Growth Intelligence Report</p>
+              {/* Live Target-Site Forensics & Viewport Captures Card (When Available) */}
+              {siteAudit?.available && (
+                <div className="max-w-4xl mx-auto rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/90 overflow-hidden shadow-2xs print:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIsSiteAuditOpen(!isSiteAuditOpen)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-6 h-6 rounded-md bg-emerald-500/10 flex items-center justify-center shrink-0">
+                        <Layers className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      </div>
+                      <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        Live Crawled Surfaces &amp; Vision UX Captures
+                      </span>
+                      <span className="text-[11px] font-mono text-zinc-400 hidden sm:inline">
+                        {siteAudit.pages?.length || 0} pages ·{" "}
+                        {siteAudit.screenshots?.length || 0} viewports
+                      </span>
+                    </div>
+                    <ChevronDown
+                      className={`w-4 h-4 text-zinc-400 transition-transform ${
+                        isSiteAuditOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {isSiteAuditOpen && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: "auto", opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18 }}
+                        className="overflow-hidden border-t border-zinc-100 dark:border-zinc-800/80"
+                      >
+                        <div className="p-4 space-y-4">
+                          {/* Crawled URLs + Martech Stack */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {siteAudit.pages?.map((p, i) => (
+                              <a
+                                key={i}
+                                href={p.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 text-[11px] font-mono text-zinc-700 dark:text-zinc-300 hover:border-emerald-500/50 transition-colors"
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                <span className="uppercase text-[10px] text-zinc-400">
+                                  {p.role?.replace(/_/g, " ")}:
+                                </span>
+                                <span className="truncate max-w-[180px]">
+                                  {p.url?.replace(/^https?:\/\//, "")}
+                                </span>
+                                {p.latency_ms ? (
+                                  <span className="text-[10px] text-zinc-400">
+                                    {Math.round(p.latency_ms)}ms
+                                  </span>
+                                ) : null}
+                                <ExternalLink className="w-2.5 h-2.5 text-zinc-400" />
+                              </a>
+                            ))}
+
+                            {siteAudit.detected_martech_stack?.map((tool) => (
+                              <span
+                                key={tool}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/8 border border-emerald-500/20 text-[11px] font-mono text-emerald-700 dark:text-emerald-400"
+                              >
+                                <Activity className="w-2.5 h-2.5" />
+                                {tool}
+                              </span>
+                            ))}
+                          </div>
+
+                          {/* Captured Viewport Thumbnails */}
+                          {siteAudit.screenshots && siteAudit.screenshots.length > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                              {siteAudit.screenshots.map((shot) => (
+                                <button
+                                  key={shot.filename}
+                                  type="button"
+                                  onClick={() => setLightboxShot(shot)}
+                                  className="group relative rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 overflow-hidden text-left cursor-pointer hover:border-emerald-500/50 transition-all"
+                                >
+                                  <div className="h-32 w-full overflow-hidden bg-zinc-900 flex items-start justify-center">
+                                    <img
+                                      src={shot.data_url}
+                                      alt={shot.label}
+                                      className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-300"
+                                    />
+                                  </div>
+                                  <div className="px-3 py-2 flex items-center justify-between text-[11px] font-mono text-zinc-600 dark:text-zinc-400 border-t border-zinc-200/70 dark:border-zinc-800">
+                                    <span className="truncate flex items-center gap-1.5">
+                                      {shot.filename.includes("mobile") ? (
+                                        <Smartphone className="w-3 h-3 text-emerald-500 shrink-0" />
+                                      ) : (
+                                        <Camera className="w-3 h-3 text-emerald-500 shrink-0" />
+                                      )}
+                                      {shot.label}
+                                    </span>
+                                    <Maximize2 className="w-3 h-3 text-zinc-400 group-hover:text-emerald-500 shrink-0" />
+                                  </div>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              )}
+
+              {/* Executive Deliverable Document Sheet */}
+              <article
+                ref={reportRef}
+                onMouseUp={handleMouseUp}
+                className="max-w-4xl mx-auto rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-[#111113] shadow-sm px-6 sm:px-10 md:px-12 py-8 md:py-10 print:shadow-none print:border-none print:p-0 print:max-w-none"
+              >
+                {/* Print-Only Cover Header */}
+                <div className="print-banner hidden print:flex bg-zinc-950 text-white p-7 rounded-xl mb-8 items-end justify-between border-b-4 border-emerald-500">
+                  <div className="flex items-center gap-4">
+                    <img src="/logo.png" alt="Steward" className="w-10 h-10 object-contain invert" />
+                    <div>
+                      <div className="text-2xl font-bold tracking-tight">STEWARD®</div>
+                      <div className="text-[10px] font-mono uppercase tracking-widest text-emerald-400 mt-0.5">
+                        Autonomous Growth &amp; Revenue Forensics Report
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-sm font-bold">{activeTargetLabel || url || "Target Audit"}</div>
+                    <div className="text-[10px] font-mono text-zinc-400 mt-0.5">
+                      {new Date().toLocaleDateString("en-US", {
+                        month: "long",
+                        day: "numeric",
+                        year: "numeric",
+                      })}
+                    </div>
                   </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-xs font-bold text-emerald-300/80 uppercase tracking-widest mb-1">Target Analysis</p>
-                  <p className="text-xl font-black text-white">{url || "Custom Target"}</p>
-                  <p className="text-xs font-mono text-emerald-200/80 font-semibold mt-1">{new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</p>
-                </div>
-              </div>
 
-              <div className="bg-neutral-100/90 dark:bg-neutral-950/90 border-b border-neutral-200 dark:border-neutral-800 px-5 py-3 flex items-center justify-between shrink-0 print:hidden">
-                <div className="flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <span className="text-xs font-bold text-neutral-800 dark:text-neutral-200 tracking-wide uppercase">Growth Intelligence Report</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  {(status === "completed" || creditsConsumed !== null) && (formattedConsumed || creditsConsumed !== null) && (
-                    <span className="text-xs font-mono font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 px-2.5 py-1 rounded-lg shadow-xs">
-                      AI Credit Consumed: {formattedConsumed || `$${Number(creditsConsumed).toFixed(2)}`}
-                    </span>
-                  )}
-                  {url && (
-                    <span className="text-xs font-mono text-neutral-500 dark:text-neutral-400 truncate max-w-xs">{url}</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-6 md:p-8 prose prose-sm md:prose-base prose-neutral dark:prose-invert max-w-none print:p-0 print:max-w-full print:overflow-visible">
                 {report ? (
-                  <div className="animate-in fade-in duration-500">
+                  <div className="steward-prose prose prose-sm md:prose-base prose-zinc dark:prose-invert max-w-none">
                     {renderedReport}
                   </div>
                 ) : (
-                  <div className="py-20 flex flex-col items-center justify-center text-neutral-400 dark:text-neutral-500 gap-4">
-                    <Loader2 className="w-8 h-8 animate-spin text-emerald-500" />
-                    <p className="text-center font-medium text-sm">The agent is scouring the web and synthesising growth evidence...</p>
+                  <div className="py-24 flex flex-col items-center justify-center text-center space-y-4">
+                    <div className="w-11 h-11 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
+                      <Loader2 className="w-5 h-5 animate-spin text-emerald-500" />
+                    </div>
+                    <div className="space-y-1 max-w-sm">
+                      <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        Inspecting live funnel &amp; triangulating RAG vault...
+                      </p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                        Section 1 will stream here automatically as soon as live DOM forensics,
+                        viewport screenshots, and customer review checks complete.
+                      </p>
+                    </div>
                   </div>
                 )}
-              </div>
-            </div>
-          </div>
-
-          {/* Right 1 Col: Chat */}
-          <div className="lg:col-span-1 print:hidden flex flex-col bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl shadow-xl overflow-hidden h-full">
-            <div className="bg-emerald-50/50 dark:bg-emerald-950/20 border-b border-neutral-200 dark:border-neutral-800 px-4 py-3 flex items-center gap-2 shrink-0">
-              <Bot className="w-4 h-4 text-emerald-600 dark:text-emerald-500" />
-              <span className="text-xs font-bold text-neutral-800 dark:text-neutral-200 uppercase tracking-wide">Ask Steward</span>
+              </article>
             </div>
 
-            <div className="flex-1 p-3.5 overflow-y-auto bg-neutral-50/60 dark:bg-neutral-950/40 flex flex-col gap-3">
-              {chatMessages.length === 0 ? (
-                <div className="flex flex-col items-center justify-center text-center h-full text-neutral-400 dark:text-neutral-500 p-6 space-y-2">
-                  <MessageSquare className="w-6 h-6 opacity-40" />
-                  <p className="text-xs font-medium">Select any text in the report to ask a targeted question, or type below.</p>
-                </div>
-              ) : (
-                chatMessages.map((msg, i) => (
-                  <div key={i} className={`group flex flex-col gap-1 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
-                    <div className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-xs md:text-sm prose prose-sm ${msg.role === 'user' ? 'bg-emerald-600 text-white rounded-br-none prose-invert' : 'bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 rounded-bl-none shadow-xs dark:prose-invert'}`}>
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
-                        rehypePlugins={[rehypeRaw]}
-                        components={{
-                          table: ({ node, ...props }) => (
-                            <div className="w-full overflow-x-auto my-3 border border-neutral-200 dark:border-neutral-700 rounded-lg">
-                              <table className="w-full text-left border-collapse" {...props} />
-                            </div>
-                          ),
-                          th: ({ node, ...props }) => <th className="bg-neutral-50 dark:bg-neutral-900 px-2.5 py-1.5 font-semibold border-b border-neutral-200 dark:border-neutral-700 text-xs" {...props} />,
-                          td: ({ node, ...props }) => <td className="px-2.5 py-1.5 border-b border-neutral-100 dark:border-neutral-800 align-top text-xs" {...props} />
-                        }}
-                      >
-                        {msg.content}
-                      </ReactMarkdown>
-                    </div>
-                    <div className={`flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity px-1 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                      <button 
-                        onClick={() => navigator.clipboard.writeText(msg.content)} 
-                        className="p-1 text-neutral-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 rounded-md transition-colors cursor-pointer"
-                        title="Copy message"
-                      >
-                        <Copy className="w-3 h-3" />
-                      </button>
-                      {msg.role === "user" && i >= chatMessages.length - 2 && (
-                        <button 
-                          onClick={() => editMessage(i)} 
-                          className="p-1 text-neutral-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 rounded-md transition-colors cursor-pointer"
-                          title="Edit and resubmit"
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-              {isChatLoading && (
-                <div className="flex justify-start">
-                  <div className="bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-2xl rounded-bl-none px-3 py-2 flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 bg-neutral-400 dark:bg-neutral-500 rounded-full animate-pulse" />
-                    <span className="w-1.5 h-1.5 bg-neutral-400 dark:bg-neutral-500 rounded-full animate-pulse delay-75" />
-                    <span className="w-1.5 h-1.5 bg-neutral-400 dark:bg-neutral-500 rounded-full animate-pulse delay-150" />
-                  </div>
-                </div>
-              )}
-              <div ref={chatEndRef} />
-            </div>
-
-            <div className="p-3 bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800 flex flex-col gap-2 shrink-0">
-              {chatContext && (
-                <div className="flex items-start gap-2 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-100 dark:border-emerald-900/50 p-1.5 rounded-lg relative">
-                  <div className="flex-1 text-[11px] text-emerald-800 dark:text-emerald-400 truncate">
-                    <span className="font-bold">Quoting:</span> &quot;{selectedTextSnippet}&quot;
-                  </div>
-                  <button onClick={clearChatContext} className="text-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300 p-0.5 cursor-pointer">
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              )}
-              <form onSubmit={sendChatMessage} className="flex items-center gap-2 relative">
-                <input
-                  id="chat-input"
-                  type="text"
-                  placeholder={chatContext ? "Ask about quote..." : "Ask a question..."}
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  className="flex-1 bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-100 dark:placeholder:text-neutral-500 border-none rounded-full px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
-                  disabled={isChatLoading}
-                />
-                <button
-                  type="submit"
-                  disabled={isChatLoading || (!chatInput.trim() && !chatContext)}
-                  className="p-2 rounded-full bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer"
+            {/* Collapsible Right "Ask Steward" Executive Copilot Drawer */}
+            <AnimatePresence initial={false}>
+              {isCopilotOpen && (
+                <motion.aside
+                  initial={{ width: 0, opacity: 0 }}
+                  animate={{ width: 372, opacity: 1 }}
+                  exit={{ width: 0, opacity: 0 }}
+                  transition={{ duration: 0.2 }}
+                  className="hidden lg:flex flex-col h-full shrink-0 border-l border-zinc-200/80 dark:border-zinc-800/80 bg-white dark:bg-zinc-950 overflow-hidden print:hidden"
                 >
-                  <Send className="w-3.5 h-3.5" />
-                </button>
-              </form>
-            </div>
-          </div>
-        </div>
-      )}
+                  <div className="h-12 px-4 border-b border-zinc-200/70 dark:border-zinc-800/70 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-2">
+                      <div className="w-6 h-6 rounded-md bg-emerald-500/10 flex items-center justify-center">
+                        <Bot className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      </div>
+                      <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        Steward Copilot
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsCopilotOpen(false)}
+                      className="p-1 rounded-md text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 cursor-pointer"
+                      title="Close Copilot"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
 
-      {/* Persistent pinned footer */}
-      <footer className="w-full py-2 text-center text-xs text-neutral-500 dark:text-neutral-500 font-medium shrink-0 print:hidden">
-        Designed & Built by <a href="https://github.com/pundhiranshul" target="_blank" rel="noopener noreferrer" className="text-emerald-600 dark:text-emerald-500 hover:underline hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors">Anshul Pundhir</a>
-      </footer>
+                  <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                    {chatMessages.length === 0 ? (
+                      <div className="h-full flex flex-col justify-between py-2">
+                        <div className="space-y-2 text-center my-auto px-2">
+                          <div className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center mx-auto">
+                            <Sparkles className="w-4 h-4 text-emerald-500" />
+                          </div>
+                          <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                            Interrogate this audit
+                          </p>
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                            Highlight any sentence or table in the report to quote it directly, or
+                            run a one-click executive action below.
+                          </p>
+                        </div>
+
+                        {report && (
+                          <div className="space-y-1.5 pt-4">
+                            <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 px-1">
+                              Quick Actions
+                            </div>
+                            {COPILOT_STARTER_PROMPTS.map((sp) => (
+                              <button
+                                key={sp}
+                                type="button"
+                                onClick={() => void sendChatMessage(undefined, sp)}
+                                className="w-full text-left px-3 py-2 rounded-lg border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/60 hover:border-emerald-500/40 text-xs text-zinc-700 dark:text-zinc-300 transition-colors cursor-pointer"
+                              >
+                                {sp}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      chatMessages.map((msg, i) => (
+                        <div
+                          key={i}
+                          className={`group flex flex-col gap-1 ${
+                            msg.role === "user" ? "items-end" : "items-start"
+                          }`}
+                        >
+                          <div
+                            className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed prose prose-xs ${
+                              msg.role === "user"
+                                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 rounded-br-xs prose-invert dark:prose-zinc"
+                                : "bg-zinc-100/80 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 rounded-bl-xs dark:prose-invert"
+                            }`}
+                          >
+                            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
+                              {msg.content}
+                            </ReactMarkdown>
+                          </div>
+                          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity px-1">
+                            <button
+                              type="button"
+                              onClick={() => navigator.clipboard.writeText(msg.content)}
+                              className="p-1 text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 rounded cursor-pointer"
+                              title="Copy"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                            {msg.role === "user" && i >= chatMessages.length - 2 && (
+                              <button
+                                type="button"
+                                onClick={() => editMessage(i)}
+                                className="p-1 text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 rounded cursor-pointer"
+                                title="Edit"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+
+                    {isChatLoading && (
+                      <div className="flex justify-start">
+                        <div className="bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl rounded-bl-xs px-3 py-2 flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse" />
+                          <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse [animation-delay:0.15s]" />
+                          <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse [animation-delay:0.3s]" />
+                        </div>
+                      </div>
+                    )}
+                    <div ref={chatEndRef} />
+                  </div>
+
+                  {/* Copilot Input Footer */}
+                  <div className="p-3 border-t border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950 space-y-2 shrink-0">
+                    {chatContext && (
+                      <div className="flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-800 dark:text-emerald-300">
+                        <span className="line-clamp-2">
+                          <strong className="font-semibold">Selection:</strong> &ldquo;
+                          {selectedTextSnippet}&rdquo;
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setChatContext("");
+                            setSelectedTextSnippet("");
+                          }}
+                          className="text-emerald-600 dark:text-emerald-400 hover:opacity-80 shrink-0 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    <form onSubmit={(e) => void sendChatMessage(e)} className="flex items-center gap-2">
+                      <input
+                        id="steward-chat-input"
+                        type="text"
+                        placeholder={
+                          chatContext ? "Ask about selected text..." : "Ask follow-up on report..."
+                        }
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        disabled={isChatLoading}
+                        className="flex-1 h-9 px-3 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isChatLoading || (!chatInput.trim() && !chatContext)}
+                        className="h-9 w-9 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-950 flex items-center justify-center disabled:opacity-40 transition-colors cursor-pointer shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                  </div>
+                </motion.aside>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
+      </div>
     </main>
   );
 }
