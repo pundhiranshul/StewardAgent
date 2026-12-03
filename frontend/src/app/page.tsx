@@ -967,7 +967,11 @@ export default function Home() {
                   AI Credit Consumed:
                 </span>
                 <span className="font-mono font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap">
-                  {formattedConsumed || (creditsConsumed !== null ? `$${Number(creditsConsumed).toFixed(2)}` : "$0.00")}
+                  {formattedConsumed || (
+                    creditsConsumed !== null
+                      ? `$${Number(creditsConsumed) > 0 && Number(creditsConsumed) < 0.01 ? Number(creditsConsumed).toFixed(4) : Number(creditsConsumed).toFixed(2)}`
+                      : "$0.00"
+                  )}
                 </span>
               </div>
             </div>
