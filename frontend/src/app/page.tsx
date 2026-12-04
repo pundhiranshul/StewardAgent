@@ -18,6 +18,7 @@ import {
   MessageSquare,
   Download,
   Lock,
+  LockOpen,
   FolderOpen,
   Upload,
   ShieldAlert,
@@ -27,6 +28,8 @@ import { CustomModelSelect, getDefaultModel } from "@/components/CustomModelSele
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
+
+type PendingAuthAction = "none" | "start_audit" | "open_audits";
 
 type ChatMessage = {
   role: "user" | "assistant";
@@ -176,6 +179,8 @@ export default function Home() {
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [isUnlocking, setIsUnlocking] = useState(false);
   const [accessCodeError, setAccessCodeError] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [pendingAuthAction, setPendingAuthAction] = useState<PendingAuthAction>("none");
 
   const [aiModel, setAiModel] = useState("gemini-3.6-flash");
   const [deletedModels, setDeletedModels] = useState<string[]>([]);
@@ -217,10 +222,54 @@ export default function Home() {
   const reportRef = useRef<HTMLDivElement>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const urlInputRef = useRef<HTMLInputElement>(null);
   const codeInputRef = useRef<HTMLInputElement>(null);
 
-  const triggerCodeError = useCallback(() => {
+  const openAuthModal = useCallback((intent: PendingAuthAction = "none") => {
+    setPendingAuthAction(intent);
+    setAccessCodeError(false);
+    setIsAuthModalOpen(true);
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    if (isUnlocking) return;
+    setIsAuthModalOpen(false);
+    setAccessCodeError(false);
+    setPendingAuthAction("none");
+  }, [isUnlocking]);
+
+  const lockSession = useCallback(() => {
     setIsUnlocked(false);
+    setAccessCode("");
+    setShowAccessCode(false);
+    setAccessCodeError(false);
+    localStorage.removeItem("steward_access_code");
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthModalOpen) return;
+    const raf = requestAnimationFrame(() => {
+      codeInputRef.current?.focus();
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isUnlocking) {
+        setIsAuthModalOpen(false);
+        setAccessCodeError(false);
+        setPendingAuthAction("none");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isAuthModalOpen, isUnlocking]);
+
+  const triggerCodeError = useCallback((intent: PendingAuthAction = "none") => {
+    setIsUnlocked(false);
+    localStorage.removeItem("steward_access_code");
+    setPendingAuthAction(intent);
+    setIsAuthModalOpen(true);
     setAccessCodeError(false);
     setTimeout(() => {
       setAccessCodeError(true);
@@ -370,12 +419,27 @@ export default function Home() {
     try {
       const histStatus = await fetchHistory(code);
       if (histStatus !== "ok") {
-        triggerCodeError();
+        triggerCodeError(pendingAuthAction);
         return;
       }
       setIsUnlocked(true);
       localStorage.setItem("steward_access_code", code);
+      const nextAction = pendingAuthAction;
+      setPendingAuthAction("none");
+      setIsAuthModalOpen(false);
       void fetchCredits(code);
+
+      if (nextAction === "open_audits") {
+        setIsSidebarOpen(true);
+      } else if (nextAction === "start_audit") {
+        if (url.trim()) {
+          void startAudit(undefined, code);
+        } else {
+          requestAnimationFrame(() => urlInputRef.current?.focus());
+        }
+      } else if (status === "idle" && !url.trim()) {
+        requestAnimationFrame(() => urlInputRef.current?.focus());
+      }
     } finally {
       setIsUnlocking(false);
     }
@@ -427,12 +491,16 @@ export default function Home() {
     }
   };
 
-  const startAudit = async (modelOverride?: string) => {
+  const startAudit = async (modelOverride?: string, codeOverride?: string) => {
     const target = url.trim();
-    if (!target) return;
-    const code = accessCode.trim();
-    if (!code) {
-      triggerCodeError();
+    const effectiveUnlocked = Boolean(codeOverride) || isUnlocked;
+    const code = (codeOverride ?? accessCode).trim();
+    if (!effectiveUnlocked || !code) {
+      openAuthModal(target ? "start_audit" : "none");
+      return;
+    }
+    if (!target) {
+      urlInputRef.current?.focus();
       return;
     }
 
@@ -472,7 +540,7 @@ export default function Home() {
       setIsStarting(false);
 
       if (res.status === 401) {
-        triggerCodeError();
+        triggerCodeError("start_audit");
         return;
       }
 
@@ -1025,6 +1093,115 @@ export default function Home() {
         </div>
       )}
 
+      {/* Blurred-Backdrop Access Code Dialog */}
+      {isAuthModalOpen && (
+        <div
+          onClick={closeAuthModal}
+          className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-md flex items-center justify-center p-4 print:hidden"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unlock-dialog-title"
+            onClick={(e) => e.stopPropagation()}
+            className="menu-surface w-full max-w-[408px] rounded-[20px] p-6 sm:p-7 border border-[var(--color-rule-strong)]"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-[11px] bg-[var(--color-paper-3)] border border-[var(--color-rule-strong)] flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4 text-[var(--color-signal)]" />
+                </div>
+                <h2
+                  id="unlock-dialog-title"
+                  className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--color-ink)]"
+                >
+                  Unlock Steward
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={closeAuthModal}
+                disabled={isUnlocking}
+                aria-label="Close unlock dialog"
+                className="pressable p-1.5 rounded-[8px] text-[var(--color-ink-3)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-3)] disabled:opacity-45 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-[14.5px] leading-[1.5] text-[var(--color-ink-2)]">
+              {pendingAuthAction === "start_audit" && url.trim()
+                ? `Enter your access code to run the audit for ${cleanDomain(url.trim())}.`
+                : pendingAuthAction === "open_audits"
+                ? "Enter your access code to open saved audit reports."
+                : "Enter your workspace access code to run audits and view saved reports."}
+            </p>
+
+            <form onSubmit={handleUnlock} className="mt-5 space-y-3.5">
+              <div
+                className={`field-surface relative h-12 rounded-[12px] px-4 flex items-center border ${
+                  accessCodeError
+                    ? "border-[var(--color-danger)] ring-2 ring-[var(--color-danger)]/25 animate-shake"
+                    : "border-[var(--color-rule-strong)]"
+                }`}
+              >
+                <input
+                  ref={codeInputRef}
+                  required
+                  name="workspace-access-code"
+                  aria-label="Workspace access code"
+                  autoComplete="current-password"
+                  type={showAccessCode ? "text" : "password"}
+                  placeholder="Access code"
+                  value={accessCode}
+                  disabled={isUnlocking}
+                  onChange={(e) => {
+                    setAccessCode(e.target.value);
+                    setAccessCodeError(false);
+                  }}
+                  className="w-full min-w-0 pr-8 bg-transparent text-[16px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)] caret-[var(--color-signal)] disabled:opacity-60"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAccessCode(!showAccessCode)}
+                  aria-label={showAccessCode ? "Hide access code" : "Show access code"}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--color-ink-3)] hover:text-[var(--color-ink)] cursor-pointer"
+                >
+                  {showAccessCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {accessCodeError && (
+                <p className="text-[13.5px] text-[var(--color-danger)]">
+                  Invalid access code. Check your code and try again.
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={isUnlocking || !accessCode.trim()}
+                className="pressable w-full h-11 rounded-full bg-[var(--color-signal-fill)] hover:bg-[var(--color-signal-fill-hover)] text-[var(--color-signal-ink)] text-[15.5px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {isUnlocking ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Verifying…</span>
+                  </>
+                ) : (
+                  <span>
+                    {pendingAuthAction === "start_audit" && url.trim()
+                      ? "Unlock & run audit"
+                      : pendingAuthAction === "open_audits"
+                      ? "Unlock & view audits"
+                      : "Unlock"}
+                  </span>
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Slide-Over Archive & Outline Drawer */}
       {isSidebarOpen && (
         <>
@@ -1101,44 +1278,19 @@ export default function Home() {
                 </div>
 
                 {!isUnlocked ? (
-                  <form onSubmit={handleUnlock} className="px-2.5 pt-1 space-y-2.5">
-                    <input
-                      type="password"
-                      name="drawer-access-code"
-                      aria-label="Access code"
-                      placeholder="Access code"
-                      value={accessCode}
-                      disabled={isUnlocking}
-                      onChange={(e) => {
-                        setAccessCode(e.target.value);
-                        setAccessCodeError(false);
-                      }}
-                      className={`w-full h-10 px-3 rounded-[10px] bg-surface border text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)] disabled:opacity-60 ${
-                        accessCodeError
-                          ? "border-[var(--color-danger)] animate-shake"
-                          : "border-[var(--color-rule-strong)]"
-                      }`}
-                    />
+                  <div className="px-2.5 pt-1">
                     <button
-                      type="submit"
-                      disabled={isUnlocking || !accessCode.trim()}
-                      className="pressable w-full h-10 rounded-[10px] bg-[var(--color-signal-fill)] hover:bg-[var(--color-signal-fill-hover)] text-[var(--color-signal-ink)] text-[15px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer"
+                      type="button"
+                      onClick={() => {
+                        setIsSidebarOpen(false);
+                        openAuthModal("open_audits");
+                      }}
+                      className="pressable w-full h-10 px-3.5 rounded-[10px] bg-surface border border-[var(--color-rule-strong)] text-[14.5px] font-medium text-[var(--color-ink-2)] hover:text-[var(--color-ink)] inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      {isUnlocking ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Unlocking…</span>
-                        </>
-                      ) : (
-                        <span>Unlock archive</span>
-                      )}
+                      <Lock className="w-3.5 h-3.5 text-[var(--color-signal)]" />
+                      <span>Unlock saved audits</span>
                     </button>
-                    {accessCodeError && (
-                      <p className="text-[13.5px] text-[var(--color-danger)]">
-                        Invalid access code.
-                      </p>
-                    )}
-                  </form>
+                  </div>
                 ) : pastReports.length === 0 ? (
                   <div className="px-2.5 py-3 text-[14.5px] text-[var(--color-ink-3)]">
                     Completed audits appear here.
@@ -1179,8 +1331,8 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => {
-                    setIsUnlocked(false);
-                    localStorage.removeItem("steward_access_code");
+                    lockSession();
+                    setIsSidebarOpen(false);
                   }}
                   title="Lock session"
                   aria-label="Lock session"
@@ -1225,10 +1377,23 @@ export default function Home() {
             <div className="flex items-center gap-2 sm:gap-3">
               <button
                 type="button"
-                onClick={() => setIsSidebarOpen(true)}
+                onClick={() => {
+                  const showingSections = status !== "idle" && tocItems.length > 0;
+                  if (!showingSections && !isUnlocked) {
+                    openAuthModal("open_audits");
+                  } else {
+                    setIsSidebarOpen(true);
+                  }
+                }}
                 className="pressable h-9 ps-3 pe-3.5 rounded-[10px] text-[15px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] flex items-center gap-2 cursor-pointer tabular-nums"
               >
-                <FolderOpen className="w-4 h-4 text-[var(--color-signal)]" />
+                {status !== "idle" && tocItems.length > 0 ? (
+                  <FolderOpen className="w-4 h-4 text-[var(--color-signal)]" />
+                ) : !isUnlocked ? (
+                  <Lock className="w-3.5 h-3.5 text-[var(--color-ink-3)]" />
+                ) : (
+                  <FolderOpen className="w-4 h-4 text-[var(--color-signal)]" />
+                )}
                 <span>
                   {status !== "idle" && tocItems.length > 0
                     ? "Sections"
@@ -1302,6 +1467,37 @@ export default function Home() {
                 </>
               )}
 
+              {!isUnlocked ? (
+                <button
+                  type="button"
+                  onClick={() => openAuthModal("none")}
+                  title="Workspace locked — click to enter access code"
+                  aria-label="Unlock workspace"
+                  className="pressable h-9 px-3 rounded-full bg-[var(--color-paper-2)] border border-[var(--color-rule-strong)] text-[14px] font-medium text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:border-[var(--color-signal)]/50 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isUnlocking ? (
+                    <Loader2 className="w-3.5 h-3.5 text-[var(--color-signal)] animate-spin" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 text-[var(--color-signal)]" />
+                  )}
+                  <span className="hidden sm:inline">Locked</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={lockSession}
+                  title={
+                    creditsFormatted
+                      ? `Workspace unlocked (${creditsFormatted} remaining) — click to lock`
+                      : "Workspace unlocked — click to lock"
+                  }
+                  aria-label="Lock workspace"
+                  className="pressable h-9 w-9 rounded-full text-[var(--color-ink-3)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] inline-flex items-center justify-center cursor-pointer"
+                >
+                  <LockOpen className="w-4 h-4" />
+                </button>
+              )}
+
               <ThemeToggle />
             </div>
           </div>
@@ -1324,6 +1520,7 @@ export default function Home() {
 
                 {/* Purpose-Built URL Audit Bar */}
                 <form
+                  noValidate
                   onSubmit={(e) => {
                     e.preventDefault();
                     void startAudit();
@@ -1333,7 +1530,7 @@ export default function Home() {
                   <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                     <div className="field-surface flex-1 min-w-0 h-[54px] rounded-[12px] px-4 flex items-center">
                       <input
-                        required
+                        ref={urlInputRef}
                         autoFocus
                         type="text"
                         name="target-url"
@@ -1344,37 +1541,6 @@ export default function Home() {
                         className="w-full min-w-0 bg-transparent text-[17.5px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)] caret-[var(--color-signal)]"
                       />
                     </div>
-
-                    {!isUnlocked && (
-                      <div
-                        className={`field-surface relative sm:w-44 h-[54px] rounded-[12px] px-3.5 flex items-center shrink-0 ${
-                          accessCodeError ? "ring-2 ring-[var(--color-danger)] animate-shake" : ""
-                        }`}
-                      >
-                        <input
-                          ref={codeInputRef}
-                          required
-                          name="access-code"
-                          aria-label="Access code"
-                          type={showAccessCode ? "text" : "password"}
-                          placeholder="Access code"
-                          value={accessCode}
-                          onChange={(e) => {
-                            setAccessCode(e.target.value);
-                            setAccessCodeError(false);
-                          }}
-                          className="w-full min-w-0 pr-7 bg-transparent text-[16px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowAccessCode(!showAccessCode)}
-                          aria-label={showAccessCode ? "Hide access code" : "Show access code"}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--color-ink-3)] hover:text-[var(--color-ink)] cursor-pointer"
-                        >
-                          {showAccessCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                    )}
 
                     {/* Signature Hello Steward Amber Pill CTA */}
                     <button
@@ -1388,16 +1554,13 @@ export default function Home() {
                           <span>Starting…</span>
                         </>
                       ) : (
-                        <span>Run audit</span>
+                        <>
+                          {!isUnlocked && <Lock className="w-4 h-4 stroke-[2.2]" />}
+                          <span>Run audit</span>
+                        </>
                       )}
                     </button>
                   </div>
-
-                  {accessCodeError && (
-                    <p className="text-[14.5px] text-[var(--color-danger)]">
-                      Invalid access code. Check your code and try again.
-                    </p>
-                  )}
 
                   {/* Optional App Store Links, Notes & First-Party Browser Captures */}
                   {showContextFields && (
