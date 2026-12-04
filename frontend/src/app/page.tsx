@@ -19,6 +19,8 @@ import {
   Download,
   Lock,
   FolderOpen,
+  Upload,
+  ShieldAlert,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CustomModelSelect, getDefaultModel } from "@/components/CustomModelSelect";
@@ -41,19 +43,37 @@ type PastReportItem = {
 
 type SiteAuditPayload = {
   available: boolean;
+  in_progress?: boolean;
   resolved?: { brand_name?: string; canonical_url?: string; root_domain?: string };
   detected_martech_stack?: string[];
+  login_wall_detected?: boolean;
+  login_gated_urls?: string[];
+  waf_gated_urls?: string[];
   pages?: {
     role?: string;
     url?: string;
     status_code?: number;
     latency_ms?: number;
+    waf_gated?: boolean;
+    login_wall?: boolean;
+    user_provided?: boolean;
   }[];
   screenshots?: {
     label: string;
     filename: string;
     data_url: string;
   }[];
+};
+
+type UserScreenshotAttachment = {
+  label: string;
+  data_url: string;
+};
+
+type UserHtmlAttachment = {
+  label: string;
+  url: string;
+  html: string;
 };
 
 type TocItem = {
@@ -83,6 +103,37 @@ function StewardMark({ className = "w-7 h-7" }: { className?: string }) {
       <circle cx="48" cy="54" r="15" fill="var(--color-signal-fill)" />
     </svg>
   );
+}
+
+function compressImageFile(file: File, maxWidth = 1600): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Read failed"));
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      const img = new Image();
+      img.onerror = () => resolve(dataUrl);
+      img.onload = () => {
+        if (img.width <= maxWidth && file.size < 450_000) {
+          resolve(dataUrl);
+          return;
+        }
+        const scale = Math.min(1, maxWidth / Math.max(1, img.width));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.86));
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function cleanDomain(raw: string): string {
@@ -115,12 +166,15 @@ export default function Home() {
   const [playStore, setPlayStore] = useState("");
   const [appStore, setAppStore] = useState("");
   const [context, setContext] = useState("");
+  const [userScreenshots, setUserScreenshots] = useState<UserScreenshotAttachment[]>([]);
+  const [userHtmlSnapshots, setUserHtmlSnapshots] = useState<UserHtmlAttachment[]>([]);
   const [showContextFields, setShowContextFields] = useState(false);
   const [reasoningEffort, setReasoningEffort] = useState<"medium" | "high">("high");
 
   const [accessCode, setAccessCode] = useState("");
   const [showAccessCode, setShowAccessCode] = useState(false);
   const [isUnlocked, setIsUnlocked] = useState(false);
+  const [isUnlocking, setIsUnlocking] = useState(false);
   const [accessCodeError, setAccessCodeError] = useState(false);
 
   const [aiModel, setAiModel] = useState("gemini-3.6-flash");
@@ -199,18 +253,23 @@ export default function Home() {
   );
 
   const fetchHistory = useCallback(
-    async (codeOverride?: string) => {
+    async (codeOverride?: string): Promise<"ok" | "unauthorized" | "error"> => {
       const code = (codeOverride ?? accessCode).trim();
-      if (!code) return;
+      if (!code) return "unauthorized";
       try {
         const res = await fetch("/api/reports", { headers: { "x-access-code": code } });
+        if (res.status === 401) return "unauthorized";
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data)) setPastReports(data);
           setIsUnlocked(true);
           localStorage.setItem("steward_access_code", code);
+          return "ok";
         }
-      } catch {}
+        return "error";
+      } catch {
+        return "error";
+      }
     },
     [accessCode]
   );
@@ -225,11 +284,9 @@ export default function Home() {
         });
         if (res.ok) {
           const data: SiteAuditPayload = await res.json();
-          setSiteAudit(data.available ? data : null);
+          if (data.available) setSiteAudit(data);
         }
-      } catch {
-        setSiteAudit(null);
-      }
+      } catch {}
     },
     [accessCode]
   );
@@ -270,10 +327,11 @@ export default function Home() {
       const savedCode = localStorage.getItem("steward_access_code");
       if (savedCode) {
         setAccessCode(savedCode);
-        const ok = await fetchCredits(savedCode);
-        if (!cancelled && ok) {
-          setIsUnlocked(true);
-          void fetchHistory(savedCode);
+        setIsUnlocking(true);
+        const histStatus = await fetchHistory(savedCode);
+        if (!cancelled) setIsUnlocking(false);
+        if (!cancelled && histStatus === "ok") {
+          void fetchCredits(savedCode);
         }
       }
     })();
@@ -306,15 +364,67 @@ export default function Home() {
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = accessCode.trim();
-    if (!code) return;
-    const ok = await fetchCredits(code);
-    if (!ok) {
-      triggerCodeError();
-      return;
+    if (!code || isUnlocking) return;
+    setIsUnlocking(true);
+    setAccessCodeError(false);
+    try {
+      const histStatus = await fetchHistory(code);
+      if (histStatus !== "ok") {
+        triggerCodeError();
+        return;
+      }
+      setIsUnlocked(true);
+      localStorage.setItem("steward_access_code", code);
+      void fetchCredits(code);
+    } finally {
+      setIsUnlocking(false);
     }
-    setIsUnlocked(true);
-    localStorage.setItem("steward_access_code", code);
-    void fetchHistory(code);
+  };
+
+  const attachCaptureFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    for (const file of arr) {
+      if (file.type.startsWith("image/")) {
+        try {
+          const dataUrl = await compressImageFile(file);
+          setUserScreenshots((prev) =>
+            prev.length >= 6 ? prev : [...prev, { label: file.name || `Screen ${prev.length + 1}`, data_url: dataUrl }]
+          );
+        } catch {}
+      } else if (file.name.endsWith(".html") || file.name.endsWith(".htm") || file.type === "text/html") {
+        try {
+          const text = await file.text();
+          setUserHtmlSnapshots((prev) =>
+            prev.length >= 3
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    label: file.name.replace(/\.html?$/i, "") || `Page ${prev.length + 1}`,
+                    url: url.trim() || "https://user-browser-capture.local",
+                    html: text.slice(0, 2_500_000),
+                  },
+                ]
+          );
+        } catch {}
+      }
+    }
+  };
+
+  const handleCapturePaste = async (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const pastedFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) pastedFiles.push(f);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      await attachCaptureFiles(pastedFiles);
+    }
   };
 
   const startAudit = async (modelOverride?: string) => {
@@ -336,7 +446,7 @@ export default function Home() {
     setFailedModel(null);
     setIsModelNotFoundError(false);
     setErrorDetail(null);
-    setShowInspectorDrawer(false);
+    setShowInspectorDrawer(true);
     setShowLogsDrawer(false);
     setActiveTitle(cleanDomain(target));
 
@@ -354,6 +464,8 @@ export default function Home() {
           additional_info: context.trim(),
           model: modelOverride || aiModel,
           reasoning_effort: reasoningEffort,
+          user_screenshots: userScreenshots,
+          user_html_snapshots: userHtmlSnapshots,
         }),
       });
 
@@ -398,7 +510,6 @@ export default function Home() {
 
   useEffect(() => {
     if (status !== "running" || !jobId) return;
-    let fetchedAudit = false;
 
     const poll = async () => {
       try {
@@ -412,8 +523,7 @@ export default function Home() {
         const data = await res.json();
         if (data.live_logs) {
           setLiveLogs(data.live_logs);
-          if (!fetchedAudit && data.live_logs.includes("[SITE INSPECTOR] Audited")) {
-            fetchedAudit = true;
+          if (data.live_logs.includes("[SITE INSPECTOR]")) {
             void fetchSiteAudit(jobId);
           }
         }
@@ -998,18 +1108,36 @@ export default function Home() {
                       aria-label="Access code"
                       placeholder="Access code"
                       value={accessCode}
+                      disabled={isUnlocking}
                       onChange={(e) => {
                         setAccessCode(e.target.value);
                         setAccessCodeError(false);
                       }}
-                      className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--color-rule-strong)] text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
+                      className={`w-full h-10 px-3 rounded-[10px] bg-surface border text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)] disabled:opacity-60 ${
+                        accessCodeError
+                          ? "border-[var(--color-danger)] animate-shake"
+                          : "border-[var(--color-rule-strong)]"
+                      }`}
                     />
                     <button
                       type="submit"
-                      className="pressable w-full h-10 rounded-[10px] bg-[var(--color-signal-fill)] text-[var(--color-signal-ink)] text-[15px] font-semibold cursor-pointer"
+                      disabled={isUnlocking || !accessCode.trim()}
+                      className="pressable w-full h-10 rounded-[10px] bg-[var(--color-signal-fill)] hover:bg-[var(--color-signal-fill-hover)] text-[var(--color-signal-ink)] text-[15px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer"
                     >
-                      Unlock archive
+                      {isUnlocking ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Unlocking…</span>
+                        </>
+                      ) : (
+                        <span>Unlock archive</span>
+                      )}
                     </button>
+                    {accessCodeError && (
+                      <p className="text-[13.5px] text-[var(--color-danger)]">
+                        Invalid access code.
+                      </p>
+                    )}
                   </form>
                 ) : pastReports.length === 0 ? (
                   <div className="px-2.5 py-3 text-[14.5px] text-[var(--color-ink-3)]">
@@ -1271,41 +1399,118 @@ export default function Home() {
                     </p>
                   )}
 
-                  {/* Optional App Store Links & Notes */}
+                  {/* Optional App Store Links, Notes & First-Party Browser Captures */}
                   {showContextFields && (
-                    <div className="pt-2 grid sm:grid-cols-2 gap-3">
-                      <div className="field-surface h-11 rounded-[10px] px-3.5 flex items-center">
-                        <input
-                          type="url"
-                          name="play-store-url"
-                          aria-label="Google Play Store URL"
-                          placeholder="Play Store URL (optional)"
-                          value={playStore}
-                          onChange={(e) => setPlayStore(e.target.value)}
-                          className="w-full bg-transparent text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
-                        />
+                    <div
+                      onPaste={handleCapturePaste}
+                      className="pt-2 space-y-3"
+                    >
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <div className="field-surface h-11 rounded-[10px] px-3.5 flex items-center">
+                          <input
+                            type="url"
+                            name="play-store-url"
+                            aria-label="Google Play Store URL"
+                            placeholder="Play Store URL (optional)"
+                            value={playStore}
+                            onChange={(e) => setPlayStore(e.target.value)}
+                            className="w-full bg-transparent text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
+                          />
+                        </div>
+                        <div className="field-surface h-11 rounded-[10px] px-3.5 flex items-center">
+                          <input
+                            type="url"
+                            name="app-store-url"
+                            aria-label="Apple App Store URL"
+                            placeholder="App Store URL (optional)"
+                            value={appStore}
+                            onChange={(e) => setAppStore(e.target.value)}
+                            className="w-full bg-transparent text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
+                          />
+                        </div>
+                        <div className="field-surface sm:col-span-2 h-11 rounded-[10px] px-3.5 flex items-center">
+                          <input
+                            type="text"
+                            name="audit-context"
+                            aria-label="Focus areas or target buyer"
+                            placeholder="Optional focus area, target buyer, or funnel goal (or paste screenshots here)…"
+                            value={context}
+                            onChange={(e) => setContext(e.target.value)}
+                            className="w-full bg-transparent text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
+                          />
+                        </div>
                       </div>
-                      <div className="field-surface h-11 rounded-[10px] px-3.5 flex items-center">
-                        <input
-                          type="url"
-                          name="app-store-url"
-                          aria-label="Apple App Store URL"
-                          placeholder="App Store URL (optional)"
-                          value={appStore}
-                          onChange={(e) => setAppStore(e.target.value)}
-                          className="w-full bg-transparent text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
-                        />
-                      </div>
-                      <div className="field-surface sm:col-span-2 h-11 rounded-[10px] px-3.5 flex items-center">
-                        <input
-                          type="text"
-                          name="audit-context"
-                          aria-label="Focus areas or target buyer"
-                          placeholder="Optional focus area, target buyer, or funnel goal…"
-                          value={context}
-                          onChange={(e) => setContext(e.target.value)}
-                          className="w-full bg-transparent text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
-                        />
+
+                      {/* First-Party Logged-In / Residential Browser Captures Tray */}
+                      <div className="rounded-[12px] border border-dashed border-[var(--color-rule-strong)] bg-[var(--color-paper-2)]/50 p-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[14px] text-[var(--color-ink-2)]">
+                            Attach logged-in screens or blocked pages from your Chrome session{" "}
+                            <span className="text-[var(--color-ink-3)]">(paste screenshot or upload .png / .html)</span>
+                          </div>
+                          <label className="pressable h-8 ps-2.5 pe-3 rounded-[8px] bg-[var(--color-paper-2)] border border-[var(--color-rule-strong)] text-[13.5px] font-medium text-[var(--color-ink)] inline-flex items-center gap-1.5 cursor-pointer">
+                            <Upload className="w-3.5 h-3.5 text-[var(--color-signal)]" />
+                            <span>Add files</span>
+                            <input
+                              type="file"
+                              accept="image/*,.html,.htm"
+                              multiple
+                              className="hidden"
+                              onChange={(e) => {
+                                if (e.target.files) void attachCaptureFiles(e.target.files);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                        </div>
+
+                        {(userScreenshots.length > 0 || userHtmlSnapshots.length > 0) && (
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            {userScreenshots.map((shot, idx) => (
+                              <div
+                                key={`shot-${idx}`}
+                                className="inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-[8px] bg-surface border border-[var(--color-rule)] text-[13px] text-[var(--color-ink)]"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={shot.data_url}
+                                  alt={shot.label}
+                                  className="w-6 h-6 object-cover rounded-[4px]"
+                                />
+                                <span className="truncate max-w-[140px]">{shot.label}</span>
+                                <button
+                                  type="button"
+                                  aria-label="Remove screenshot"
+                                  onClick={() =>
+                                    setUserScreenshots((prev) => prev.filter((_, i) => i !== idx))
+                                  }
+                                  className="text-[var(--color-ink-3)] hover:text-[var(--color-ink)] cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                            {userHtmlSnapshots.map((snap, idx) => (
+                              <div
+                                key={`html-${idx}`}
+                                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-[8px] bg-surface border border-[var(--color-rule)] text-[13px] text-[var(--color-ink)]"
+                              >
+                                <span className="font-mono text-[11px] text-[var(--color-signal)]">HTML</span>
+                                <span className="truncate max-w-[140px]">{snap.label}</span>
+                                <button
+                                  type="button"
+                                  aria-label="Remove HTML snapshot"
+                                  onClick={() =>
+                                    setUserHtmlSnapshots((prev) => prev.filter((_, i) => i !== idx))
+                                  }
+                                  className="text-[var(--color-ink-3)] hover:text-[var(--color-ink)] cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1317,7 +1522,12 @@ export default function Home() {
                         type="button"
                         onClick={() => setShowContextFields(!showContextFields)}
                         className={`pressable h-9 ps-2.5 pe-3 rounded-[10px] text-[14.5px] inline-flex items-center gap-1.5 cursor-pointer ${
-                          showContextFields || playStore || appStore || context
+                          showContextFields ||
+                          playStore ||
+                          appStore ||
+                          context ||
+                          userScreenshots.length > 0 ||
+                          userHtmlSnapshots.length > 0
                             ? "bg-[var(--color-paper-2)] text-[var(--color-ink)] font-medium"
                             : "text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)]"
                         }`}
@@ -1327,7 +1537,12 @@ export default function Home() {
                             showContextFields ? "rotate-45" : ""
                           }`}
                         />
-                        <span>App links &amp; brief</span>
+                        <span>
+                          App links, screens &amp; brief
+                          {userScreenshots.length + userHtmlSnapshots.length > 0
+                            ? ` (${userScreenshots.length + userHtmlSnapshots.length})`
+                            : ""}
+                        </span>
                       </button>
 
                       <div className="hidden sm:flex items-center gap-1.5 pl-2">
@@ -1524,9 +1739,23 @@ export default function Home() {
                               rel="noreferrer"
                               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] bg-surface text-[14px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)]"
                             >
-                              <span className="truncate max-w-[240px]">
+                              <span className="font-mono text-[12px] text-[var(--color-signal)]">
+                                {p.user_provided
+                                  ? "YOUR CHROME"
+                                  : p.waf_gated
+                                  ? "WAF GATED"
+                                  : p.login_wall
+                                  ? "LOGIN GATE"
+                                  : `HTTP ${p.status_code || 200}`}
+                              </span>
+                              <span className="truncate max-w-[220px]">
                                 {p.url?.replace(/^https?:\/\//, "")}
                               </span>
+                              {typeof p.latency_ms === "number" && p.latency_ms > 0 && (
+                                <span className="font-mono text-[12px] text-[var(--color-ink-3)] tabular-nums">
+                                  {Math.round(p.latency_ms)}ms
+                                </span>
+                              )}
                               <ExternalLink className="w-3.5 h-3.5 opacity-60 shrink-0" />
                             </a>
                           ))}
@@ -1539,6 +1768,35 @@ export default function Home() {
                             </span>
                           ))}
                         </div>
+
+                        {(siteAudit.login_wall_detected || (siteAudit.waf_gated_urls?.length || 0) > 0) && (
+                          <div className="p-3.5 rounded-[12px] bg-[var(--color-signal-soft)] border border-[var(--color-rule-strong)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex items-start gap-2.5 text-[14px] text-[var(--color-ink)] leading-snug">
+                              <ShieldAlert className="w-4 h-4 text-[var(--color-signal)] shrink-0 mt-0.5" />
+                              <div>
+                                <div className="font-medium">
+                                  {siteAudit.login_wall_detected
+                                    ? "Login gate encountered on deeper funnel screens"
+                                    : "Automated bot protection limited direct crawl on one or more pages"}
+                                </div>
+                                <p className="text-[13.5px] text-[var(--color-ink-2)] mt-0.5">
+                                  Steward never bypasses protections or guesses unseen screens. Open those routes in your own Chrome browser, paste screenshots or save HTML, and attach them for a complete teardown.
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUrl(siteAudit.resolved?.canonical_url || activeTitle);
+                                setShowContextFields(true);
+                                resetHome();
+                              }}
+                              className="pressable h-9 px-3.5 rounded-[10px] bg-[var(--color-signal-fill)] hover:bg-[var(--color-signal-fill-hover)] text-[var(--color-signal-ink)] text-[13.5px] font-semibold shrink-0 cursor-pointer"
+                            >
+                              Attach Chrome captures
+                            </button>
+                          </div>
+                        )}
 
                         {siteAudit.screenshots && siteAudit.screenshots.length > 0 && (
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
