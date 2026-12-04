@@ -12,13 +12,13 @@ import {
   RotateCcw,
   Trash2,
   Plus,
-  PanelLeft,
   X,
   ChevronDown,
   ExternalLink,
   MessageSquare,
   Download,
   Lock,
+  FolderOpen,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CustomModelSelect, getDefaultModel } from "@/components/CustomModelSelect";
@@ -62,13 +62,27 @@ type TocItem = {
   shortTitle: string;
 };
 
-const EXAMPLES = ["cal.com", "linear.app", "stripe.com"];
+const SAMPLE_DOMAINS = ["cal.com", "linear.app", "stripe.com"];
 
 const STARTER_QUESTIONS = [
-  "Summarize the top 3 revenue leaks in 5 bullets.",
-  "Turn Signal #1 into an A/B experiment spec.",
-  "Challenge the assumptions in Section 4.",
+  "Summarize the top three revenue leaks in plain language.",
+  "Turn the highest-conviction signal into an A/B test spec.",
+  "Stress-test the assumptions behind the pricing critique.",
 ];
+
+function StewardMark({ className = "w-7 h-7" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 96 88" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M48 10L86 78H10L48 10Z"
+        stroke="currentColor"
+        strokeWidth="6.5"
+        strokeMiterlimit="10"
+      />
+      <circle cx="48" cy="54" r="15" fill="var(--color-signal-fill)" />
+    </svg>
+  );
+}
 
 function cleanDomain(raw: string): string {
   if (!raw) return "Report";
@@ -84,14 +98,14 @@ function deriveStatusLine(logs: string, status: string): string {
   const secMatches = [...(logs || "").matchAll(/Target:\s*(?:Section|SECTION)\s*(\d+)/g)];
   if (secMatches.length > 0) {
     const n = secMatches[secMatches.length - 1][1];
-    return `Writing section ${n} of 7…`;
+    return `Drafting section ${n} of 7…`;
   }
-  if (/\[AUDIT & VERIFICATION\]/.test(logs)) return "Verifying citations…";
+  if (/\[AUDIT & VERIFICATION\]/.test(logs)) return "Checking citations against source ledger…";
   if (/\[HYPOTHESIS PLANNING\]|\[RAG KNOWLEDGE VAULT\]/.test(logs))
-    return "Formulating hypotheses & querying research vault…";
-  if (/\[MOBILE INTEL\]|\[VOC REVIEW INTEL\]/.test(logs)) return "Analyzing customer reviews…";
-  if (/\[SITE INSPECTOR\]/.test(logs)) return "Inspecting live website & viewports…";
-  return "Starting investigation…";
+    return "Matching funnel evidence against case library…";
+  if (/\[MOBILE INTEL\]|\[VOC REVIEW INTEL\]/.test(logs)) return "Reading customer reviews…";
+  if (/\[SITE INSPECTOR\]/.test(logs)) return "Capturing live pages and viewports…";
+  return "Starting audit…";
 }
 
 export default function Home() {
@@ -101,6 +115,7 @@ export default function Home() {
   const [appStore, setAppStore] = useState("");
   const [context, setContext] = useState("");
   const [showContextFields, setShowContextFields] = useState(false);
+  const [reasoningEffort, setReasoningEffort] = useState<"medium" | "high">("high");
 
   const [accessCode, setAccessCode] = useState("");
   const [showAccessCode, setShowAccessCode] = useState(false);
@@ -113,7 +128,7 @@ export default function Home() {
   const [isModelNotFoundError, setIsModelNotFoundError] = useState(false);
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
 
-  // Minimal Panels (all closed by default for maximum calm whitespace)
+  // Drawers
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [showInspectorDrawer, setShowInspectorDrawer] = useState(false);
@@ -147,11 +162,15 @@ export default function Home() {
   const reportRef = useRef<HTMLDivElement>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const codeInputRef = useRef<HTMLInputElement>(null);
 
   const triggerCodeError = useCallback(() => {
     setIsUnlocked(false);
     setAccessCodeError(false);
-    setTimeout(() => setAccessCodeError(true), 10);
+    setTimeout(() => {
+      setAccessCodeError(true);
+      codeInputRef.current?.focus();
+    }, 10);
   }, []);
 
   const fetchCredits = useCallback(
@@ -333,7 +352,7 @@ export default function Home() {
           app_store_url: appStore.trim(),
           additional_info: context.trim(),
           model: modelOverride || aiModel,
-          reasoning_effort: "high",
+          reasoning_effort: reasoningEffort,
         }),
       });
 
@@ -356,7 +375,7 @@ export default function Home() {
 
       const data = await res.json();
       if (!data?.job_id) {
-        setErrorDetail("Missing job ID from server.");
+        setErrorDetail("No job identifier returned by the server.");
         setStatus("error");
         return;
       }
@@ -367,7 +386,11 @@ export default function Home() {
       void fetchHistory(code);
     } catch (err) {
       setIsStarting(false);
-      setErrorDetail(err instanceof Error ? err.message : "Unable to reach backend.");
+      setErrorDetail(
+        err instanceof Error
+          ? err.message
+          : "Unable to reach the server. Check your connection and try again."
+      );
       setStatus("error");
     }
   };
@@ -526,7 +549,7 @@ export default function Home() {
     }).catch(() => {});
   };
 
-  // Render Clean Editorial Markdown + Section Outline
+  // Render Editorial Markdown + Section Outline
   const { renderedReport, tocItems, wordCount, citationCount } = useMemo(() => {
     if (!report) {
       return { renderedReport: null, tocItems: [] as TocItem[], wordCount: 0, citationCount: 0 };
@@ -553,10 +576,10 @@ export default function Home() {
         const secNumMatch = rawHeading.match(/SECTION\s*(\d+)\s*:\s*(.*)/i);
         const isAppendix = /APPENDIX/i.test(rawHeading);
         const numLabel = secNumMatch
-          ? `${secNumMatch[1]}.`
+          ? `0${secNumMatch[1]}`
           : isAppendix
-          ? "A."
-          : `${idx + 1}.`;
+          ? "A"
+          : `0${idx + 1}`;
         const cleanTitle = secNumMatch
           ? secNumMatch[2].split("(")[0].trim()
           : isAppendix
@@ -566,7 +589,7 @@ export default function Home() {
         toc.push({
           id: secId,
           numLabel,
-          shortTitle: cleanTitle.length > 32 ? cleanTitle.slice(0, 32) + "…" : cleanTitle,
+          shortTitle: cleanTitle.length > 34 ? cleanTitle.slice(0, 34) + "…" : cleanTitle,
         });
       }
 
@@ -577,7 +600,7 @@ export default function Home() {
       const anchored = headingMatch
         ? sec.replace(
             /^\s*(#{1,2})\s+(.+)$/m,
-            (_, hashes, titleTxt) => `<div id="${secId}" class="scroll-mt-16"></div>\n\n${hashes} ${titleTxt}`
+            (_, hashes, titleTxt) => `<div id="${secId}" class="scroll-mt-20"></div>\n\n${hashes} ${titleTxt}`
           )
         : sec;
 
@@ -586,16 +609,16 @@ export default function Home() {
         lastId = id;
         const n = counter++;
         sectionFootnotes.push({ id, content: display, num: n });
-        return `<sup class="text-neutral-400 dark:text-neutral-500 font-mono text-[10px] ml-0.5 select-none">[${n}]</sup>`;
+        return `<sup class="text-[var(--color-signal)] font-mono text-[12px] ml-0.5 select-none">[${n}]</sup>`;
       });
 
       md += processed;
 
       if (sectionFootnotes.length > 0) {
         md +=
-          '\n\n<div class="not-prose mt-6 mb-10 pt-3 border-t border-neutral-100 dark:border-neutral-800/80 space-y-1 text-[11px] text-neutral-400 dark:text-neutral-500">\n';
+          '\n\n<div class="not-prose mt-8 mb-12 pt-4 border-t border-[var(--color-rule)] space-y-1.5 text-[13.5px] leading-relaxed text-[var(--color-ink-3)]">\n';
         sectionFootnotes.forEach((fn) => {
-          md += `<div><span class="font-mono mr-1.5">[${fn.num}]</span>${fn.content}</div>\n`;
+          md += `<div><span class="font-mono text-[var(--color-signal)] mr-2">[${fn.num}]</span>${fn.content}</div>\n`;
         });
         md += "</div>\n\n";
       }
@@ -607,31 +630,34 @@ export default function Home() {
         rehypePlugins={[rehypeRaw]}
         components={{
           table: ({ ...props }) => (
-            <div className="not-prose w-full overflow-x-auto my-6">
-              <table className="w-full text-left border-collapse text-[13px] leading-relaxed" {...props} />
+            <div className="not-prose w-full overflow-x-auto my-8">
+              <table
+                className="w-full text-left border-collapse text-[15.5px] leading-relaxed tabular-nums"
+                {...props}
+              />
             </div>
           ),
           th: ({ ...props }) => (
             <th
-              className="py-2.5 px-3 font-medium text-neutral-500 dark:text-neutral-400 border-b border-neutral-200 dark:border-neutral-800 text-xs"
+              className="py-3 px-3.5 font-semibold text-[var(--color-ink-2)] border-b border-[var(--color-rule-strong)] whitespace-nowrap text-[14.5px]"
               {...props}
             />
           ),
           td: ({ ...props }) => (
             <td
-              className="py-3 px-3 border-b border-neutral-100 dark:border-neutral-800/70 text-neutral-800 dark:text-neutral-200 align-top"
+              className="py-3.5 px-3.5 border-b border-[var(--color-rule)] text-[var(--color-ink)] align-top"
               {...props}
             />
           ),
           pre: ({ ...props }) => (
             <pre
-              className="not-prose my-6 p-4 rounded-xl bg-neutral-50 dark:bg-[#1c1c1a] text-neutral-700 dark:text-neutral-300 border border-neutral-200/70 dark:border-neutral-800 overflow-x-auto text-xs leading-relaxed font-mono"
+              className="not-prose my-7 p-4.5 rounded-[14px] bg-[var(--color-paper-2)] text-[var(--color-ink)] overflow-x-auto text-[14px] leading-relaxed font-mono"
               {...props}
             />
           ),
           blockquote: ({ ...props }) => (
             <blockquote
-              className="border-l-2 border-neutral-300 dark:border-neutral-700 pl-4 my-5 text-neutral-600 dark:text-neutral-400 not-italic"
+              className="border-l-2 border-[var(--color-signal)] pl-5 my-6 text-[var(--color-ink-2)] not-italic"
               {...props}
             />
           ),
@@ -656,7 +682,7 @@ export default function Home() {
           rect = range.startContainer.parentElement.getBoundingClientRect();
         }
         setSelectionRect({
-          top: Math.max(52, rect.top - 40),
+          top: Math.max(64, rect.top - 44),
           left: rect.left + rect.width / 2,
         });
         setSelectedText(text);
@@ -685,7 +711,7 @@ export default function Home() {
         ? report.slice(Math.max(0, idx - 1200), Math.min(report.length, idx + 1600))
         : selectedText;
     setChatContext(slice);
-    setSelectedSnippet(selectedText.length > 80 ? selectedText.slice(0, 80) + "…" : selectedText);
+    setSelectedSnippet(selectedText.length > 90 ? selectedText.slice(0, 90) + "…" : selectedText);
     setSelectionRect(null);
     window.getSelection()?.removeAllRanges();
     setSelectedText("");
@@ -701,7 +727,7 @@ export default function Home() {
       const parts = txt.split("\n\n");
       if (parts.length > 1) {
         setChatContext(parts[0].slice(2));
-        setSelectedSnippet(parts[0].slice(2, 82));
+        setSelectedSnippet(parts[0].slice(2, 92));
         txt = parts.slice(1).join("\n\n");
       }
     }
@@ -714,7 +740,7 @@ export default function Home() {
     const q = (override ?? chatInput).trim();
     if (!q && !chatContext) return;
 
-    const userText = q || "Explain the key commercial takeaway here.";
+    const userText = q || "Explain the commercial impact of this finding.";
     const display = chatContext ? `> ${selectedSnippet}\n\n${userText}` : userText;
     const effectiveCtx =
       chatContext ||
@@ -737,7 +763,7 @@ export default function Home() {
           messages: nextMsgs,
           context: effectiveCtx,
           model: aiModel,
-          reasoning_effort: "high",
+          reasoning_effort: reasoningEffort,
         }),
       });
       if (!res.ok || !res.body) throw new Error("Chat failed");
@@ -765,7 +791,7 @@ export default function Home() {
     } catch {
       setChatMessages((prev) => [
         ...prev,
-        { role: "assistant", content: "Could not complete reply. Please try again." },
+        { role: "assistant", content: "Unable to complete reply. Check your connection and try again." },
       ]);
     } finally {
       setIsChatLoading(false);
@@ -782,7 +808,7 @@ export default function Home() {
   };
 
   return (
-    <main className="h-screen max-h-screen w-full overflow-hidden flex bg-background text-foreground selection:bg-neutral-900/10 dark:selection:bg-white/15 print:h-auto print:max-h-none print:overflow-visible print:block">
+    <main className="h-screen max-h-screen w-full overflow-hidden flex bg-background text-foreground selection:bg-[var(--color-signal-soft)] print:h-auto print:max-h-none print:overflow-visible print:block">
       {/* Selection Ask Pill */}
       {selectionRect && (
         <div
@@ -795,7 +821,7 @@ export default function Home() {
               e.preventDefault();
               attachSelectionToChat();
             }}
-            className="px-3 py-1.5 rounded-full bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 text-xs font-medium shadow-md cursor-pointer"
+            className="pressable px-3.5 py-1.5 rounded-full bg-[var(--color-signal-fill)] text-[var(--color-signal-ink)] text-[14px] font-medium cursor-pointer"
           >
             Ask follow-up
           </button>
@@ -806,76 +832,72 @@ export default function Home() {
       {lightboxShot && (
         <div
           onClick={() => setLightboxShot(null)}
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-6 print:hidden"
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-6 print:hidden"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-4xl w-full bg-white dark:bg-[#1c1c1a] rounded-2xl overflow-hidden shadow-2xl border border-neutral-200 dark:border-neutral-800"
+            className="menu-surface max-w-5xl w-full rounded-[20px] overflow-hidden"
           >
-            <div className="px-4 py-2.5 border-b border-neutral-100 dark:border-neutral-800 flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400">
+            <div className="px-5 py-3.5 border-b border-[var(--color-rule)] flex items-center justify-between text-[14.5px] text-[var(--color-ink-2)]">
               <span>{lightboxShot.label}</span>
               <button
                 type="button"
                 onClick={() => setLightboxShot(null)}
-                className="p-1 hover:text-neutral-950 dark:hover:text-white cursor-pointer"
+                aria-label="Close preview"
+                className="pressable p-1.5 rounded-[8px] hover:bg-[var(--color-paper-3)] hover:text-[var(--color-ink)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 max-h-[80vh] overflow-auto flex justify-center bg-neutral-50 dark:bg-neutral-950">
+            <div className="p-5 max-h-[82vh] overflow-auto flex justify-center bg-background">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={lightboxShot.data_url}
                 alt={lightboxShot.label}
-                className="max-h-[72vh] w-auto rounded-lg border border-neutral-200 dark:border-neutral-800"
+                className="content-image max-h-[74vh] w-auto rounded-[10px]"
               />
             </div>
           </div>
         </div>
       )}
 
-      {/* Quiet Collapsible Left Drawer (Closed by Default) */}
+      {/* Slide-Over Archive & Outline Drawer */}
       {isSidebarOpen && (
         <>
           <div
             onClick={() => setIsSidebarOpen(false)}
-            className="fixed inset-0 z-30 bg-black/20 md:hidden print:hidden"
+            className="fixed inset-0 z-40 bg-black/40 print:hidden"
           />
-          <aside className="fixed md:static inset-y-0 left-0 z-40 w-60 shrink-0 h-full bg-[#f9f9f8] dark:bg-[#10100f] border-r border-neutral-200/70 dark:border-neutral-800/80 flex flex-col print:hidden">
-            <div className="h-12 px-3.5 flex items-center justify-between">
+          <aside className="fixed inset-y-0 left-0 z-50 w-80 max-w-[90vw] h-full bg-sidebar border-r border-[var(--color-rule)] flex flex-col print:hidden">
+            <div className="h-16 px-5 flex items-center justify-between border-b border-[var(--color-rule)]">
               <button
                 type="button"
-                onClick={resetHome}
-                className="text-sm font-semibold tracking-tight text-neutral-900 dark:text-neutral-100 cursor-pointer"
+                onClick={() => {
+                  setIsSidebarOpen(false);
+                  resetHome();
+                }}
+                aria-label="Steward home"
+                className="pressable flex items-center gap-2.5 text-[18px] font-medium tracking-tight text-[var(--color-ink)] cursor-pointer"
               >
-                Steward
+                <StewardMark className="w-6 h-6" />
+                <span>Steward</span>
               </button>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={resetHome}
-                  title="New audit"
-                  className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/50 dark:hover:bg-neutral-800/70 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsSidebarOpen(false)}
-                  title="Close sidebar"
-                  className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-200/50 dark:hover:bg-neutral-800/70 cursor-pointer"
-                >
-                  <PanelLeft className="w-4 h-4" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(false)}
+                aria-label="Close drawer"
+                className="pressable h-8 w-8 rounded-[8px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-6">
-              {/* Document Sections Outline (only when reading a report) */}
+            <div className="flex-1 overflow-y-auto px-4 py-5 space-y-8">
+              {/* Report Outline (when reading a report) */}
               {tocItems.length > 0 && status !== "idle" && (
-                <div className="space-y-0.5">
-                  <div className="px-2 pb-1 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
-                    Sections
+                <div className="space-y-1">
+                  <div className="px-2.5 pb-1.5 text-[13.5px] font-medium text-[var(--color-ink-3)]">
+                    Report sections
                   </div>
                   {tocItems.map((t) => (
                     <button
@@ -883,11 +905,11 @@ export default function Home() {
                       type="button"
                       onClick={() => {
                         document.getElementById(t.id)?.scrollIntoView({ behavior: "smooth" });
-                        if (window.innerWidth < 768) setIsSidebarOpen(false);
+                        setIsSidebarOpen(false);
                       }}
-                      className="w-full text-left px-2 py-1.5 rounded-lg text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-neutral-100 hover:bg-neutral-200/50 dark:hover:bg-neutral-800/60 flex items-center gap-2 truncate cursor-pointer"
+                      className="w-full text-left px-2.5 py-2 rounded-[10px] text-[15px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] flex items-center gap-3 truncate cursor-pointer"
                     >
-                      <span className="font-mono text-[10px] text-neutral-400 w-4 shrink-0">
+                      <span className="font-mono text-[13px] text-[var(--color-signal)] w-6 shrink-0 tabular-nums">
                         {t.numLabel}
                       </span>
                       <span className="truncate">{t.shortTitle}</span>
@@ -896,32 +918,49 @@ export default function Home() {
                 </div>
               )}
 
-              {/* Past Reports */}
+              {/* Past Audits */}
               <div className="space-y-1">
-                <div className="px-2 pb-1 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
-                  History
+                <div className="px-2.5 pb-1.5 flex items-center justify-between text-[13.5px] font-medium text-[var(--color-ink-3)]">
+                  <span>Saved audits</span>
+                  {status !== "idle" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsSidebarOpen(false);
+                        resetHome();
+                      }}
+                      className="text-[var(--color-signal)] hover:underline cursor-pointer"
+                    >
+                      New audit
+                    </button>
+                  )}
                 </div>
+
                 {!isUnlocked ? (
-                  <form onSubmit={handleUnlock} className="px-2 space-y-2">
+                  <form onSubmit={handleUnlock} className="px-2.5 pt-1 space-y-2.5">
                     <input
                       type="password"
+                      name="drawer-access-code"
+                      aria-label="Access code"
                       placeholder="Access code"
                       value={accessCode}
                       onChange={(e) => {
                         setAccessCode(e.target.value);
                         setAccessCodeError(false);
                       }}
-                      className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs focus:outline-none focus:border-neutral-400"
+                      className="w-full h-10 px-3 rounded-[10px] bg-surface border border-[var(--color-rule-strong)] text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
                     />
                     <button
                       type="submit"
-                      className="w-full h-7 rounded-lg bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 text-xs font-medium cursor-pointer"
+                      className="pressable w-full h-10 rounded-[10px] bg-[var(--color-signal-fill)] text-[var(--color-signal-ink)] text-[15px] font-semibold cursor-pointer"
                     >
-                      Unlock
+                      Unlock archive
                     </button>
                   </form>
                 ) : pastReports.length === 0 ? (
-                  <div className="px-2 py-3 text-xs text-neutral-400">No past reports yet.</div>
+                  <div className="px-2.5 py-3 text-[14.5px] text-[var(--color-ink-3)]">
+                    Completed audits appear here.
+                  </div>
                 ) : (
                   pastReports.map((r) => {
                     const active = jobId === r.job_id && status !== "idle";
@@ -929,20 +968,21 @@ export default function Home() {
                       <div
                         key={r.job_id}
                         onClick={() => openReport(r)}
-                        className={`group flex items-center justify-between px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                        className={`group flex items-center justify-between px-2.5 py-2.5 rounded-[10px] text-[15px] cursor-pointer transition-colors duration-100 ease-out ${
                           active
-                            ? "bg-neutral-200/70 dark:bg-neutral-800 text-neutral-950 dark:text-neutral-50 font-medium"
-                            : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200/40 dark:hover:bg-neutral-800/50 hover:text-neutral-900 dark:hover:text-neutral-200"
+                            ? "bg-[var(--color-paper-2)] text-[var(--color-ink)] font-medium"
+                            : "text-[var(--color-ink-2)] hover:bg-[var(--color-paper-2)]/70 hover:text-[var(--color-ink)]"
                         }`}
                       >
                         <span className="truncate pr-2">{cleanDomain(r.domain || r.job_id)}</span>
                         <button
                           type="button"
                           onClick={(e) => deleteReport(e, r.job_id)}
-                          title="Delete"
-                          className="opacity-0 group-hover:opacity-100 p-0.5 text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100"
+                          title="Delete report"
+                          aria-label="Delete report"
+                          className="opacity-0 group-hover:opacity-100 p-1 text-[var(--color-ink-3)] hover:text-[var(--color-ink)]"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     );
@@ -952,18 +992,19 @@ export default function Home() {
             </div>
 
             {isUnlocked && (
-              <div className="p-3 border-t border-neutral-200/60 dark:border-neutral-800/70 flex items-center justify-between text-[11px] text-neutral-400">
-                <span>{creditsFormatted ? `${creditsFormatted} available` : "Authorized"}</span>
+              <div className="p-4 border-t border-[var(--color-rule)] flex items-center justify-between text-[14px] text-[var(--color-ink-3)] tabular-nums">
+                <span>{creditsFormatted ? `${creditsFormatted} remaining` : "Authorized"}</span>
                 <button
                   type="button"
                   onClick={() => {
                     setIsUnlocked(false);
                     localStorage.removeItem("steward_access_code");
                   }}
-                  title="Lock access code"
-                  className="hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
+                  title="Lock session"
+                  aria-label="Lock session"
+                  className="pressable p-1 rounded-md hover:text-[var(--color-ink)] cursor-pointer"
                 >
-                  <Lock className="w-3 h-3" />
+                  <Lock className="w-4 h-4" />
                 </button>
               </div>
             )}
@@ -971,200 +1012,173 @@ export default function Home() {
         </>
       )}
 
-      {/* Main Content Area */}
+      {/* Main Content */}
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden print:h-auto print:overflow-visible">
-        {/* Whisper-Quiet 48px Top Bar */}
-        <header className="h-12 px-4 flex items-center justify-between shrink-0 print:hidden">
-          <div className="flex items-center gap-2 min-w-0">
-            {!isSidebarOpen && (
+        {/* Authentic Hello Steward Masthead */}
+        <header className="w-full shrink-0 border-b border-[var(--color-rule)] print:hidden">
+          <div className="max-w-[1140px] mx-auto h-16 px-5 sm:px-10 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={resetHome}
+                aria-label="Steward home"
+                className="pressable flex items-center gap-2.5 text-[var(--color-ink)] cursor-pointer shrink-0"
+              >
+                <StewardMark className="w-6 h-6 sm:w-7 sm:h-7" />
+                <span className="text-[19px] sm:text-[20px] font-medium tracking-[-0.02em]">
+                  Steward
+                </span>
+              </button>
+
+              {status !== "idle" && (
+                <>
+                  <span className="text-[var(--color-ink-3)]">/</span>
+                  <span className="text-[16px] font-medium text-[var(--color-ink)] truncate">
+                    {activeTitle}
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 sm:gap-3">
               <button
                 type="button"
                 onClick={() => setIsSidebarOpen(true)}
-                title="Open history & sections"
-                className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70 transition-colors cursor-pointer"
+                className="pressable h-9 ps-3 pe-3.5 rounded-[10px] text-[15px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] flex items-center gap-2 cursor-pointer tabular-nums"
               >
-                <PanelLeft className="w-4 h-4" />
-              </button>
-            )}
-
-            {status === "idle" ? (
-              !isSidebarOpen && (
-                <span className="text-sm font-semibold tracking-tight text-neutral-900 dark:text-neutral-100">
-                  Steward
+                <FolderOpen className="w-4 h-4 text-[var(--color-signal)]" />
+                <span>
+                  {status !== "idle" && tocItems.length > 0
+                    ? "Sections"
+                    : isUnlocked && pastReports.length > 0
+                    ? `Audits (${pastReports.length})`
+                    : "Audits"}
                 </span>
-              )
-            ) : (
-              <div className="flex items-center gap-2 min-w-0">
-                <button
-                  type="button"
-                  onClick={resetHome}
-                  className="text-xs text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors cursor-pointer"
-                >
-                  Steward
-                </button>
-                <span className="text-neutral-300 dark:text-neutral-700">/</span>
-                <span className="text-xs font-medium text-neutral-900 dark:text-neutral-100 truncate">
-                  {activeTitle}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {status === "idle" && !isSidebarOpen && isUnlocked && pastReports.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setIsSidebarOpen(true)}
-                className="px-2.5 py-1 rounded-lg text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70 transition-colors cursor-pointer"
-              >
-                History ({pastReports.length})
               </button>
-            )}
 
-            {(status === "running" || status === "completed") && (
-              <>
-                {status === "running" && (
-                  <button
-                    type="button"
-                    onClick={stopRun}
-                    className="h-8 px-2.5 rounded-lg text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70 transition-colors cursor-pointer"
-                  >
-                    Stop
-                  </button>
-                )}
-
-                {report && (
-                  <button
-                    type="button"
-                    onClick={copyMarkdown}
-                    className="h-8 px-2.5 rounded-lg text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70 flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
-                  </button>
-                )}
-
-                {status === "completed" && report && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const prev = document.title;
-                      document.title = `Steward — ${activeTitle}`;
-                      window.print();
-                      document.title = prev;
-                    }}
-                    className="h-8 px-2.5 rounded-lg text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70 flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">PDF</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setIsChatOpen(!isChatOpen)}
-                  className={`h-8 px-2.5 rounded-lg text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    isChatOpen
-                      ? "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 font-medium"
-                      : "text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70"
-                  }`}
+              {status === "idle" && (
+                <a
+                  href="https://www.hellosteward.agency/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hidden sm:inline-flex h-9 px-3 items-center rounded-[10px] text-[15px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] transition-colors duration-150"
                 >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Ask</span>
-                </button>
-              </>
-            )}
+                  Agency
+                </a>
+              )}
 
-            <ThemeToggle />
+              {(status === "running" || status === "completed") && (
+                <>
+                  {status === "running" && (
+                    <button
+                      type="button"
+                      onClick={stopRun}
+                      className="pressable h-9 px-3 rounded-[10px] text-[15px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] cursor-pointer"
+                    >
+                      Stop
+                    </button>
+                  )}
+
+                  {report && (
+                    <button
+                      type="button"
+                      onClick={copyMarkdown}
+                      className="pressable h-9 ps-3 pe-3.5 rounded-[10px] text-[15px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] flex items-center gap-2 cursor-pointer"
+                    >
+                      {copied ? (
+                        <Check className="w-4 h-4 text-[var(--color-signal)]" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                      <span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
+                    </button>
+                  )}
+
+                  {status === "completed" && report && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prev = document.title;
+                        document.title = `Steward Audit - ${activeTitle}`;
+                        window.print();
+                        document.title = prev;
+                      }}
+                      className="pressable h-9 ps-3 pe-3.5 rounded-[10px] text-[15px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] flex items-center gap-2 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span className="hidden md:inline">Save PDF</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsChatOpen(!isChatOpen)}
+                    className={`pressable h-9 ps-3 pe-3.5 rounded-[10px] text-[15px] flex items-center gap-2 cursor-pointer ${
+                      isChatOpen
+                        ? "bg-[var(--color-paper-2)] text-[var(--color-ink)] font-medium"
+                        : "text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)]"
+                    }`}
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                    <span className="hidden sm:inline">Ask</span>
+                  </button>
+                </>
+              )}
+
+              <ThemeToggle />
+            </div>
           </div>
         </header>
 
-        {/* HOME VIEW: Pure Calm Whitespace + Single Centered Composer */}
+        {/* HOME STAGE — Original Hello Steward Editorial Layout */}
         {status === "idle" && (
-          <div className="flex-1 flex flex-col items-center justify-center px-4 pb-16 print:hidden">
-            <div className="w-full max-w-xl space-y-6">
-              <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-center text-neutral-900 dark:text-neutral-100">
-                What product would you like to audit?
-              </h1>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void startAudit();
-                }}
-                className="rounded-2xl border border-neutral-200/90 dark:border-neutral-800 bg-white dark:bg-[#1c1c1a] shadow-[0_2px_16px_rgba(0,0,0,0.04)] dark:shadow-[0_4px_24px_rgba(0,0,0,0.25)] transition-colors focus-within:border-neutral-300 dark:focus-within:border-neutral-700"
-              >
-                <div className="px-4 pt-4 pb-2">
-                  <input
-                    required
-                    autoFocus
-                    type="text"
-                    placeholder="Enter a website URL or company name…"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    className="w-full bg-transparent text-[15px] text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none"
-                  />
+          <div className="flex-1 overflow-y-auto print:hidden">
+            <div className="max-w-[1140px] mx-auto px-5 sm:px-10 py-14 sm:py-24">
+              <div className="max-w-[820px] space-y-9">
+                {/* Headline & Subhead in Steward's Revenue-Focused Voice */}
+                <div className="space-y-4">
+                  <h1 className="text-[clamp(2.35rem,5vw,3.75rem)] leading-[1.06] font-semibold tracking-[-0.035em] text-[var(--color-ink)] text-balance">
+                    Uncover where your product leaks revenue.
+                  </h1>
+                  <p className="text-[18px] sm:text-[19.5px] leading-[1.55] text-[var(--color-ink-2)] max-w-[54ch]">
+                    Enter a domain to inspect its live funnel, pricing, customer reviews, and conversion bottlenecks.
+                  </p>
                 </div>
 
-                {/* Optional Context Fields — Hidden Unless Requested */}
-                {showContextFields && (
-                  <div className="px-4 py-3 mt-1 border-t border-neutral-100 dark:border-neutral-800/80 space-y-2.5">
-                    <div className="grid sm:grid-cols-2 gap-2.5">
+                {/* Purpose-Built URL Audit Bar */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void startAudit();
+                  }}
+                  className="space-y-4"
+                >
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                    <div className="field-surface flex-1 min-w-0 h-[54px] rounded-[12px] px-4 flex items-center">
                       <input
-                        type="url"
-                        placeholder="Play Store URL (optional)"
-                        value={playStore}
-                        onChange={(e) => setPlayStore(e.target.value)}
-                        className="h-8 px-2.5 rounded-lg bg-neutral-50 dark:bg-neutral-900/70 border border-neutral-200/80 dark:border-neutral-800 text-xs placeholder:text-neutral-400 focus:outline-none focus:border-neutral-400"
-                      />
-                      <input
-                        type="url"
-                        placeholder="App Store URL (optional)"
-                        value={appStore}
-                        onChange={(e) => setAppStore(e.target.value)}
-                        className="h-8 px-2.5 rounded-lg bg-neutral-50 dark:bg-neutral-900/70 border border-neutral-200/80 dark:border-neutral-800 text-xs placeholder:text-neutral-400 focus:outline-none focus:border-neutral-400"
+                        required
+                        autoFocus
+                        type="text"
+                        name="target-url"
+                        aria-label="Website URL or company name"
+                        placeholder="https://company.com"
+                        value={url}
+                        onChange={(e) => setUrl(e.target.value)}
+                        className="w-full min-w-0 bg-transparent text-[17.5px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)] caret-[var(--color-signal)]"
                       />
                     </div>
-                    <textarea
-                      rows={2}
-                      placeholder="Optional notes, ICP, or focus areas…"
-                      value={context}
-                      onChange={(e) => setContext(e.target.value)}
-                      className="w-full p-2.5 rounded-lg bg-neutral-50 dark:bg-neutral-900/70 border border-neutral-200/80 dark:border-neutral-800 text-xs placeholder:text-neutral-400 focus:outline-none focus:border-neutral-400 resize-none"
-                    />
-                  </div>
-                )}
 
-                {/* Minimal Bottom Bar */}
-                <div className="px-3 py-2.5 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowContextFields(!showContextFields)}
-                      className={`h-8 px-2.5 rounded-lg text-xs transition-colors cursor-pointer ${
-                        showContextFields || playStore || appStore || context
-                          ? "bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-medium"
-                          : "text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70"
-                      }`}
-                    >
-                      + Context
-                    </button>
-
-                    <CustomModelSelect
-                      value={aiModel}
-                      onChange={handleModelChange}
-                      deletedModels={deletedModels}
-                      onDeleteModel={handleDeleteModel}
-                      onRestoreModels={handleRestoreModels}
-                      align="left"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2">
                     {!isUnlocked && (
-                      <div className="relative w-36 sm:w-40">
+                      <div
+                        className={`field-surface relative sm:w-44 h-[54px] rounded-[12px] px-3.5 flex items-center shrink-0 ${
+                          accessCodeError ? "ring-2 ring-[var(--color-danger)] animate-shake" : ""
+                        }`}
+                      >
                         <input
+                          ref={codeInputRef}
                           required
+                          name="access-code"
+                          aria-label="Access code"
                           type={showAccessCode ? "text" : "password"}
                           placeholder="Access code"
                           value={accessCode}
@@ -1172,59 +1186,173 @@ export default function Home() {
                             setAccessCode(e.target.value);
                             setAccessCodeError(false);
                           }}
-                          className={`w-full h-8 pl-2.5 pr-7 rounded-lg bg-neutral-50 dark:bg-neutral-900 border text-xs focus:outline-none ${
-                            accessCodeError
-                              ? "border-red-500 text-red-500 animate-shake"
-                              : "border-neutral-200 dark:border-neutral-800 focus:border-neutral-400"
-                          }`}
+                          className="w-full min-w-0 pr-7 bg-transparent text-[16px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
                         />
                         <button
                           type="button"
                           onClick={() => setShowAccessCode(!showAccessCode)}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
+                          aria-label={showAccessCode ? "Hide access code" : "Show access code"}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--color-ink-3)] hover:text-[var(--color-ink)] cursor-pointer"
                         >
-                          {showAccessCode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          {showAccessCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
                       </div>
                     )}
 
+                    {/* Signature Hello Steward Amber Pill CTA */}
                     <button
                       type="submit"
-                      disabled={isStarting || !url.trim()}
-                      title="Run audit"
-                      className="h-8 w-8 rounded-full bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-100 dark:hover:bg-neutral-300 text-white dark:text-neutral-950 flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                      disabled={isStarting}
+                      className="pressable h-[54px] px-7 rounded-full bg-[var(--color-signal-fill)] hover:bg-[var(--color-signal-fill-hover)] text-[var(--color-signal-ink)] text-[16px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer shrink-0"
                     >
                       {isStarting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Starting…</span>
+                        </>
                       ) : (
-                        <ArrowUp className="w-4 h-4" />
+                        <span>Run audit</span>
                       )}
                     </button>
                   </div>
-                </div>
-              </form>
 
-              {accessCodeError && (
-                <p className="text-xs text-center text-red-500 -mt-3">
-                  Invalid access code. Please check and try again.
-                </p>
-              )}
+                  {accessCodeError && (
+                    <p className="text-[14.5px] text-[var(--color-danger)]">
+                      Invalid access code. Check your code and try again.
+                    </p>
+                  )}
 
-              {/* Subtle 3-Item Suggestion Line */}
-              <div className="flex items-center justify-center gap-2 text-xs text-neutral-400 dark:text-neutral-500">
-                <span>Examples:</span>
-                {EXAMPLES.map((ex, i) => (
-                  <React.Fragment key={ex}>
-                    <button
-                      type="button"
-                      onClick={() => setUrl(`https://${ex}`)}
-                      className="hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors cursor-pointer"
-                    >
-                      {ex}
-                    </button>
-                    {i < EXAMPLES.length - 1 && <span>·</span>}
-                  </React.Fragment>
-                ))}
+                  {/* Optional App Store Links & Notes */}
+                  {showContextFields && (
+                    <div className="pt-2 grid sm:grid-cols-2 gap-3">
+                      <div className="field-surface h-11 rounded-[10px] px-3.5 flex items-center">
+                        <input
+                          type="url"
+                          name="play-store-url"
+                          aria-label="Google Play Store URL"
+                          placeholder="Play Store URL (optional)"
+                          value={playStore}
+                          onChange={(e) => setPlayStore(e.target.value)}
+                          className="w-full bg-transparent text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
+                        />
+                      </div>
+                      <div className="field-surface h-11 rounded-[10px] px-3.5 flex items-center">
+                        <input
+                          type="url"
+                          name="app-store-url"
+                          aria-label="Apple App Store URL"
+                          placeholder="App Store URL (optional)"
+                          value={appStore}
+                          onChange={(e) => setAppStore(e.target.value)}
+                          className="w-full bg-transparent text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
+                        />
+                      </div>
+                      <div className="field-surface sm:col-span-2 h-11 rounded-[10px] px-3.5 flex items-center">
+                        <input
+                          type="text"
+                          name="audit-context"
+                          aria-label="Focus areas or target buyer"
+                          placeholder="Optional focus area, target buyer, or funnel goal…"
+                          value={context}
+                          onChange={(e) => setContext(e.target.value)}
+                          className="w-full bg-transparent text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)]"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quiet Utility Strip Below Input */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowContextFields(!showContextFields)}
+                        className={`pressable h-9 ps-2.5 pe-3 rounded-[10px] text-[14.5px] inline-flex items-center gap-1.5 cursor-pointer ${
+                          showContextFields || playStore || appStore || context
+                            ? "bg-[var(--color-paper-2)] text-[var(--color-ink)] font-medium"
+                            : "text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)]"
+                        }`}
+                      >
+                        <Plus
+                          className={`w-4 h-4 text-[var(--color-signal)] transition-transform duration-150 ease-out ${
+                            showContextFields ? "rotate-45" : ""
+                          }`}
+                        />
+                        <span>App links &amp; brief</span>
+                      </button>
+
+                      <div className="hidden sm:flex items-center gap-1.5 pl-2">
+                        {SAMPLE_DOMAINS.map((domain) => (
+                          <button
+                            key={domain}
+                            type="button"
+                            onClick={() => setUrl(`https://${domain}`)}
+                            className="pressable h-8 px-2.5 rounded-[8px] text-[14px] text-[var(--color-ink-3)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] cursor-pointer"
+                          >
+                            {domain}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReasoningEffort(reasoningEffort === "high" ? "medium" : "high")
+                        }
+                        className="pressable h-9 px-3 rounded-[10px] text-[14.5px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] cursor-pointer"
+                        title="Switch audit reasoning depth"
+                      >
+                        {reasoningEffort === "high" ? "Deep mode" : "Standard mode"}
+                      </button>
+
+                      <CustomModelSelect
+                        value={aiModel}
+                        onChange={handleModelChange}
+                        deletedModels={deletedModels}
+                        onDeleteModel={handleDeleteModel}
+                        onRestoreModels={handleRestoreModels}
+                        align="right"
+                      />
+                    </div>
+                  </div>
+                </form>
+
+                {/* Recent Saved Audits (only shown when unlocked and reports exist) */}
+                {isUnlocked && pastReports.length > 0 && (
+                  <div className="pt-8 border-t border-[var(--color-rule)] space-y-2">
+                    <div className="flex items-center justify-between text-[14px] text-[var(--color-ink-3)] pb-1">
+                      <span>Recent audits</span>
+                      {pastReports.length > 3 && (
+                        <button
+                          type="button"
+                          onClick={() => setIsSidebarOpen(true)}
+                          className="text-[var(--color-signal)] hover:underline cursor-pointer"
+                        >
+                          View all ({pastReports.length})
+                        </button>
+                      )}
+                    </div>
+                    <div className="divide-y divide-[var(--color-rule)]">
+                      {pastReports.slice(0, 3).map((r) => (
+                        <button
+                          key={r.job_id}
+                          type="button"
+                          onClick={() => openReport(r)}
+                          className="w-full py-3 flex items-center justify-between text-left group cursor-pointer"
+                        >
+                          <span className="text-[16px] text-[var(--color-ink)] group-hover:text-[var(--color-signal)] transition-colors duration-100">
+                            {cleanDomain(r.domain || r.job_id)}
+                          </span>
+                          <span className="text-[14px] text-[var(--color-ink-3)] group-hover:text-[var(--color-ink)]">
+                            Open report
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1233,217 +1361,213 @@ export default function Home() {
         {/* ERROR VIEW */}
         {(status === "error" || status === "failed") && (
           <div className="flex-1 flex items-center justify-center p-6 print:hidden">
-            <div className="max-w-sm w-full space-y-4 text-center">
-              <div className="space-y-1.5">
-                <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+            <div className="max-w-md w-full space-y-5">
+              <div className="space-y-2">
+                <h2 className="text-[24px] font-semibold tracking-tight text-[var(--color-ink)]">
                   {isModelNotFoundError ? "Model unavailable" : "Audit interrupted"}
                 </h2>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                <p className="text-[16px] text-[var(--color-ink-2)] leading-relaxed">
                   {isModelNotFoundError
-                    ? `"${failedModel || aiModel}" could not be reached on the gateway. Select another model below.`
-                    : errorDetail || "Something went wrong while generating the report."}
+                    ? `The gateway could not reach "${failedModel || aiModel}". Choose another model below and retry.`
+                    : errorDetail || "Unable to finish generating this audit. Try running it again."}
                 </p>
               </div>
 
               {status === "failed" && (
-                <div className="flex items-center justify-center gap-2">
+                <div>
                   <CustomModelSelect
                     value={aiModel}
                     onChange={handleModelChange}
                     deletedModels={deletedModels}
                     onDeleteModel={handleDeleteModel}
                     onRestoreModels={handleRestoreModels}
+                    align="left"
                   />
                 </div>
               )}
 
-              <div className="flex items-center justify-center gap-2 pt-1">
+              <div className="flex items-center gap-3 pt-1">
                 <button
                   type="button"
                   onClick={() => void startAudit(aiModel)}
-                  className="h-8 px-3.5 rounded-lg bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  className="pressable h-11 px-6 rounded-full bg-[var(--color-signal-fill)] hover:bg-[var(--color-signal-fill-hover)] text-[var(--color-signal-ink)] text-[15px] font-semibold inline-flex items-center gap-2 cursor-pointer"
                 >
-                  <RotateCcw className="w-3 h-3" />
-                  Retry
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Retry audit</span>
                 </button>
                 <button
                   type="button"
                   onClick={resetHome}
-                  className="h-8 px-3.5 rounded-lg text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer"
+                  className="pressable h-11 px-4 rounded-[10px] text-[15px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] cursor-pointer"
                 >
-                  Cancel
+                  Back
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* REPORT VIEW: Serene Editorial Page + Optional Right Ask Drawer */}
+        {/* REPORT VIEW — Generous 18px Long-Document Dossier */}
         {(status === "running" || status === "completed") && (
           <div className="flex-1 min-h-0 flex overflow-hidden print:block print:h-auto print:overflow-visible">
             <div className="flex-1 min-w-0 h-full overflow-y-auto print:overflow-visible">
-              <div className="max-w-[780px] mx-auto px-5 sm:px-8 py-8 sm:py-12 print:px-0 print:py-0 print:max-w-none">
-                {/* Quiet Single-Line Meta / Status Header */}
-                <div className="mb-8 pb-4 border-b border-neutral-100 dark:border-neutral-800/80 space-y-3 print:hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
-                    <div className="flex items-center gap-2">
-                      {status === "running" ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-neutral-400" />
-                          <span>{deriveStatusLine(liveLogs, status)}</span>
-                        </>
-                      ) : (
-                        <span>
-                          {wordCount > 0 ? `${wordCount.toLocaleString()} words` : "Report"}
-                          {citationCount > 0 ? ` · ${citationCount} citations` : ""}
-                          {consumedFormatted ? ` · ${consumedFormatted}` : ""}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      {siteAudit?.available && (
-                        <button
-                          type="button"
-                          onClick={() => setShowInspectorDrawer(!showInspectorDrawer)}
-                          className="inline-flex items-center gap-1 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors cursor-pointer"
-                        >
-                          <span>Audited pages ({siteAudit.pages?.length || 0})</span>
-                          <ChevronDown
-                            className={`w-3 h-3 transition-transform ${
-                              showInspectorDrawer ? "rotate-180" : ""
-                            }`}
-                          />
-                        </button>
-                      )}
-
-                      {liveLogs && (
-                        <button
-                          type="button"
-                          onClick={() => setShowLogsDrawer(!showLogsDrawer)}
-                          className="inline-flex items-center gap-1 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors cursor-pointer"
-                        >
-                          <span>Activity log</span>
-                          <ChevronDown
-                            className={`w-3 h-3 transition-transform ${
-                              showLogsDrawer ? "rotate-180" : ""
-                            }`}
-                          />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Optional Collapsible Crawled Pages & Screenshots */}
-                  {showInspectorDrawer && siteAudit?.available && (
-                    <div className="pt-2 space-y-3">
-                      <div className="flex flex-wrap gap-1.5">
-                        {siteAudit.pages?.map((p, i) => (
-                          <a
-                            key={i}
-                            href={p.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-neutral-50 dark:bg-[#1c1c1a] border border-neutral-200/80 dark:border-neutral-800 text-[11px] text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-neutral-100"
-                          >
-                            <span className="truncate max-w-[200px]">
-                              {p.url?.replace(/^https?:\/\//, "")}
-                            </span>
-                            <ExternalLink className="w-2.5 h-2.5 opacity-60" />
-                          </a>
-                        ))}
-                        {siteAudit.detected_martech_stack?.map((t) => (
-                          <span
-                            key={t}
-                            className="px-2 py-1 rounded-md bg-neutral-50 dark:bg-[#1c1c1a] border border-neutral-200/60 dark:border-neutral-800 text-[11px] text-neutral-500"
-                          >
-                            {t}
-                          </span>
-                        ))}
+              <div className="max-w-[1140px] mx-auto px-5 sm:px-10 py-10 sm:py-14 print:px-0 print:py-0 print:max-w-none">
+                <div className="max-w-[800px]">
+                  {/* Meta & Telemetry Strip */}
+                  <div className="mb-10 pb-4 border-b border-[var(--color-rule)] space-y-4 print:hidden">
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-[15px] text-[var(--color-ink-2)] tabular-nums">
+                      <div className="flex flex-wrap items-center gap-5">
+                        {status === "running" ? (
+                          <div className="flex items-center gap-2.5" role="status">
+                            <Loader2 className="w-4 h-4 animate-spin text-[var(--color-signal)]" />
+                            <span>{deriveStatusLine(liveLogs, status)}</span>
+                          </div>
+                        ) : (
+                          <>
+                            {wordCount > 0 && <span>{wordCount.toLocaleString()} words</span>}
+                            {citationCount > 0 && <span>{citationCount} citations</span>}
+                            {consumedFormatted && <span>{consumedFormatted}</span>}
+                          </>
+                        )}
                       </div>
 
-                      {siteAudit.screenshots && siteAudit.screenshots.length > 0 && (
-                        <div className="grid grid-cols-3 gap-2.5">
-                          {siteAudit.screenshots.map((shot) => (
-                            <button
-                              key={shot.filename}
-                              type="button"
-                              onClick={() => setLightboxShot(shot)}
-                              className="group rounded-lg border border-neutral-200/80 dark:border-neutral-800 overflow-hidden text-left bg-neutral-50 dark:bg-neutral-900 cursor-pointer"
+                      <div className="flex items-center gap-4">
+                        {siteAudit?.available && (
+                          <button
+                            type="button"
+                            onClick={() => setShowInspectorDrawer(!showInspectorDrawer)}
+                            className="pressable inline-flex items-center gap-1.5 hover:text-[var(--color-ink)] cursor-pointer"
+                          >
+                            <span>Captured pages ({siteAudit.pages?.length || 0})</span>
+                            <ChevronDown
+                              className={`w-4 h-4 transition-transform duration-150 ease-out ${
+                                showInspectorDrawer ? "rotate-180" : ""
+                              }`}
+                            />
+                          </button>
+                        )}
+
+                        {liveLogs && (
+                          <button
+                            type="button"
+                            onClick={() => setShowLogsDrawer(!showLogsDrawer)}
+                            className="pressable inline-flex items-center gap-1.5 hover:text-[var(--color-ink)] cursor-pointer"
+                          >
+                            <span>Run log</span>
+                            <ChevronDown
+                              className={`w-4 h-4 transition-transform duration-150 ease-out ${
+                                showLogsDrawer ? "rotate-180" : ""
+                              }`}
+                            />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {showInspectorDrawer && siteAudit?.available && (
+                      <div className="pt-2 space-y-4">
+                        <div className="flex flex-wrap gap-2">
+                          {siteAudit.pages?.map((p, i) => (
+                            <a
+                              key={i}
+                              href={p.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] bg-surface text-[14px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)]"
                             >
-                              <div className="h-24 overflow-hidden">
+                              <span className="truncate max-w-[240px]">
+                                {p.url?.replace(/^https?:\/\//, "")}
+                              </span>
+                              <ExternalLink className="w-3.5 h-3.5 opacity-60 shrink-0" />
+                            </a>
+                          ))}
+                          {siteAudit.detected_martech_stack?.map((t) => (
+                            <span
+                              key={t}
+                              className="px-3 py-1.5 rounded-[10px] bg-surface text-[14px] text-[var(--color-ink-3)]"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+
+                        {siteAudit.screenshots && siteAudit.screenshots.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            {siteAudit.screenshots.map((shot) => (
+                              <button
+                                key={shot.filename}
+                                type="button"
+                                onClick={() => setLightboxShot(shot)}
+                                aria-label={`Inspect ${shot.label}`}
+                                className="pressable group rounded-[12px] overflow-hidden bg-surface cursor-pointer text-left"
+                              >
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img
                                   src={shot.data_url}
                                   alt={shot.label}
-                                  className="w-full h-full object-cover object-top group-hover:opacity-90 transition-opacity"
+                                  className="content-image w-full h-32 object-cover object-top rounded-[12px]"
                                 />
-                              </div>
-                              <div className="px-2 py-1 text-[10px] text-neutral-500 truncate border-t border-neutral-200/60 dark:border-neutral-800">
-                                {shot.label}
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
-                  {/* Optional Collapsible Activity Log */}
-                  {showLogsDrawer && (
-                    <div className="p-3 max-h-48 overflow-y-auto rounded-xl bg-neutral-50 dark:bg-[#1c1c1a] border border-neutral-200/70 dark:border-neutral-800 font-mono text-[11px] leading-relaxed text-neutral-600 dark:text-neutral-400 whitespace-pre-wrap">
-                      {liveLogs}
-                      <div ref={logsEndRef} />
-                    </div>
-                  )}
-                </div>
-
-                {/* Print Header */}
-                <div className="hidden print:flex items-baseline justify-between pb-4 mb-8 border-b border-neutral-300">
-                  <div>
-                    <div className="text-lg font-semibold">Steward Growth Audit</div>
-                    <div className="text-xs text-neutral-500">{activeTitle}</div>
+                    {showLogsDrawer && (
+                      <div className="p-4 max-h-56 overflow-y-auto rounded-[14px] bg-surface font-mono text-[13.5px] leading-relaxed text-[var(--color-ink-2)] whitespace-pre-wrap">
+                        {liveLogs}
+                        <div ref={logsEndRef} />
+                      </div>
+                    )}
                   </div>
-                  <div className="text-xs text-neutral-500">
-                    {new Date().toLocaleDateString("en-US", {
-                      month: "long",
-                      day: "numeric",
-                      year: "numeric",
-                    })}
-                  </div>
-                </div>
 
-                {/* Editorial Report Body */}
-                <article ref={reportRef} onMouseUp={handleMouseUp}>
-                  {report ? (
-                    <div className="editorial-prose prose prose-neutral dark:prose-invert max-w-none text-[15px]">
-                      {renderedReport}
+                  {/* Print Header */}
+                  <div className="hidden print:flex items-baseline justify-between pb-4 mb-8 border-b border-black/15">
+                    <div>
+                      <div className="text-xl font-semibold">Steward Growth Audit</div>
+                      <div className="text-sm text-black/60">{activeTitle}</div>
                     </div>
-                  ) : (
-                    <div className="py-24 text-center space-y-2">
-                      <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                        Gathering live product &amp; market evidence…
-                      </p>
-                      <p className="text-xs text-neutral-400 dark:text-neutral-500">
-                        Sections will appear here automatically as they are drafted.
-                      </p>
+                    <div className="text-sm text-black/60">
+                      {new Date().toLocaleDateString("en-US", {
+                        month: "long",
+                        day: "numeric",
+                        year: "numeric",
+                      })}
                     </div>
-                  )}
-                </article>
+                  </div>
+
+                  {/* Editorial Report Body */}
+                  <article ref={reportRef} onMouseUp={handleMouseUp}>
+                    {report ? (
+                      <div className="editorial-prose max-w-[68ch]">{renderedReport}</div>
+                    ) : (
+                      <div className="py-24 space-y-2">
+                        <p className="text-[24px] font-semibold tracking-tight text-[var(--color-ink)]">
+                          Auditing {activeTitle}…
+                        </p>
+                        <p className="text-[16.5px] text-[var(--color-ink-3)]">
+                          Sections stream onto this page as live funnel evidence is verified.
+                        </p>
+                      </div>
+                    )}
+                  </article>
+                </div>
               </div>
             </div>
 
-            {/* Clean Slide-Over Ask Drawer (Closed by Default) */}
+            {/* Slide-Over Ask Drawer */}
             {isChatOpen && (
-              <aside className="fixed lg:static inset-y-0 right-0 z-30 w-[min(92vw,22rem)] sm:w-96 shrink-0 h-full bg-[#f9f9f8] dark:bg-[#10100f] border-l border-neutral-200/80 dark:border-neutral-800 flex flex-col print:hidden">
-                <div className="h-12 px-4 flex items-center justify-between border-b border-neutral-200/60 dark:border-neutral-800/70">
-                  <span className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                    Ask follow-up
+              <aside className="fixed lg:static inset-y-0 right-0 z-30 w-[min(94vw,26rem)] shrink-0 h-full bg-sidebar border-l border-[var(--color-rule)] flex flex-col print:hidden">
+                <div className="h-14 px-4 flex items-center justify-between border-b border-[var(--color-rule)]">
+                  <span className="text-[15.5px] font-medium text-[var(--color-ink)]">
+                    Follow-up questions
                   </span>
                   <button
                     type="button"
                     onClick={() => setIsChatOpen(false)}
-                    className="p-1 text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer"
+                    aria-label="Close follow-up panel"
+                    className="pressable p-1.5 rounded-[8px] text-[var(--color-ink-3)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1451,9 +1575,9 @@ export default function Home() {
 
                 <div className="flex-1 overflow-y-auto p-4 space-y-4">
                   {chatMessages.length === 0 ? (
-                    <div className="h-full flex flex-col justify-end space-y-2 pb-2">
-                      <p className="text-xs text-neutral-400 dark:text-neutral-500 px-1 mb-1">
-                        Select text in the report to quote it, or ask anything:
+                    <div className="h-full flex flex-col justify-end space-y-2.5 pb-2">
+                      <p className="text-[14.5px] text-[var(--color-ink-3)] px-1 mb-1">
+                        Highlight any passage in the report to quote it, or ask directly:
                       </p>
                       {report &&
                         STARTER_QUESTIONS.map((q) => (
@@ -1461,7 +1585,7 @@ export default function Home() {
                             key={q}
                             type="button"
                             onClick={() => void sendChat(undefined, q)}
-                            className="w-full text-left px-3 py-2 rounded-xl bg-white dark:bg-[#1c1c1a] border border-neutral-200/80 dark:border-neutral-800 text-xs text-neutral-700 dark:text-neutral-300 hover:border-neutral-300 dark:hover:border-neutral-700 transition-colors cursor-pointer"
+                            className="pressable w-full text-left px-3.5 py-2.5 rounded-[12px] bg-surface hover:bg-[var(--color-paper-3)] text-[14.5px] leading-snug text-[var(--color-ink)] cursor-pointer"
                           >
                             {q}
                           </button>
@@ -1476,33 +1600,35 @@ export default function Home() {
                         }`}
                       >
                         <div
-                          className={`max-w-[90%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed prose prose-xs ${
+                          className={`max-w-[92%] rounded-[16px] px-4 py-2.5 text-[15px] leading-relaxed prose prose-sm max-w-none ${
                             msg.role === "user"
-                              ? "bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 prose-invert dark:prose-neutral"
-                              : "bg-white dark:bg-[#1c1c1a] border border-neutral-200/80 dark:border-neutral-800 text-neutral-800 dark:text-neutral-200 dark:prose-invert"
+                              ? "bg-[var(--color-paper-3)] text-[var(--color-ink)] dark:prose-invert"
+                              : "bg-surface text-[var(--color-ink)] dark:prose-invert"
                           }`}
                         >
                           <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
                             {msg.content}
                           </ReactMarkdown>
                         </div>
-                        <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity px-1">
+                        <div className="flex gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity duration-100 px-1">
                           <button
                             type="button"
                             onClick={() => navigator.clipboard.writeText(msg.content)}
-                            className="p-0.5 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
-                            title="Copy"
+                            className="p-1 text-[var(--color-ink-3)] hover:text-[var(--color-ink)] cursor-pointer"
+                            title="Copy reply"
+                            aria-label="Copy reply"
                           >
-                            <Copy className="w-3 h-3" />
+                            <Copy className="w-3.5 h-3.5" />
                           </button>
                           {msg.role === "user" && i >= chatMessages.length - 2 && (
                             <button
                               type="button"
                               onClick={() => editChatMsg(i)}
-                              className="p-0.5 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
-                              title="Edit"
+                              className="p-1 text-[var(--color-ink-3)] hover:text-[var(--color-ink)] cursor-pointer"
+                              title="Edit question"
+                              aria-label="Edit question"
                             >
-                              <Pencil className="w-3 h-3" />
+                              <Pencil className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
@@ -1511,14 +1637,14 @@ export default function Home() {
                   )}
 
                   {isChatLoading && (
-                    <div className="text-xs text-neutral-400 px-1">Thinking…</div>
+                    <div className="text-[14.5px] text-[var(--color-ink-3)] px-1">Thinking…</div>
                   )}
                   <div ref={chatEndRef} />
                 </div>
 
-                <div className="p-3 border-t border-neutral-200/60 dark:border-neutral-800/70 space-y-2">
+                <div className="p-3.5 border-t border-[var(--color-rule)] space-y-2.5">
                   {chatContext && (
-                    <div className="flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-neutral-200/60 dark:bg-neutral-800 text-[11px] text-neutral-600 dark:text-neutral-300">
+                    <div className="flex items-start justify-between gap-2 px-3 py-2 rounded-[10px] bg-[var(--color-paper-3)] text-[13.5px] text-[var(--color-ink-2)]">
                       <span className="line-clamp-2">&ldquo;{selectedSnippet}&rdquo;</span>
                       <button
                         type="button"
@@ -1526,32 +1652,36 @@ export default function Home() {
                           setChatContext("");
                           setSelectedSnippet("");
                         }}
-                        className="text-neutral-400 hover:text-neutral-800 dark:hover:text-white shrink-0 cursor-pointer"
+                        aria-label="Remove quoted passage"
+                        className="text-[var(--color-ink-3)] hover:text-[var(--color-ink)] shrink-0 cursor-pointer"
                       >
-                        <X className="w-3 h-3" />
+                        <X className="w-4 h-4" />
                       </button>
                     </div>
                   )}
 
                   <form
                     onSubmit={(e) => void sendChat(e)}
-                    className="flex items-center gap-1.5 rounded-xl bg-white dark:bg-[#1c1c1a] border border-neutral-200 dark:border-neutral-800 px-2.5 py-1.5"
+                    className="field-surface flex items-center gap-2 rounded-[14px] pl-3.5 pr-1.5 py-1.5"
                   >
                     <input
                       id="ask-input"
                       type="text"
-                      placeholder="Ask a question…"
+                      name="chat-question"
+                      aria-label="Ask a follow-up question"
+                      placeholder="Ask about this report…"
                       value={chatInput}
                       onChange={(e) => setChatInput(e.target.value)}
                       disabled={isChatLoading}
-                      className="flex-1 bg-transparent text-xs text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 focus:outline-none"
+                      className="flex-1 bg-transparent text-[15px] text-[var(--color-ink)] placeholder:text-[var(--color-ink-3)] caret-[var(--color-signal)]"
                     />
                     <button
                       type="submit"
                       disabled={isChatLoading || (!chatInput.trim() && !chatContext)}
-                      className="h-6 w-6 rounded-full bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-950 flex items-center justify-center disabled:opacity-25 cursor-pointer shrink-0"
+                      aria-label="Send question"
+                      className="pressable h-8 w-8 rounded-[8px] bg-[var(--color-signal-fill)] hover:bg-[var(--color-signal-fill-hover)] text-[var(--color-signal-ink)] flex items-center justify-center disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
                     >
-                      <ArrowUp className="w-3.5 h-3.5" />
+                      <ArrowUp className="w-4 h-4 stroke-[2.25]" />
                     </button>
                   </form>
                 </div>

@@ -54,14 +54,14 @@ export const MODEL_TIER_CONFIG: ModelTierGroup[] = [
     tier: "Higher Cost / Powerful",
     shortTier: "Powerful",
     models: [
-      { id: "gpt-oss-120b", label: "GPT-OSS 120B", desc: "120B reasoning & synthesis" },
+      { id: "gpt-oss-120b", label: "GPT-OSS 120B", desc: "120B reasoning and synthesis" },
     ],
   },
   {
     tier: "Highest Cost / Reasoning & Pro",
     shortTier: "Flagship",
     models: [
-      { id: "claude-sonnet-5@default", label: "Claude Sonnet 5", desc: "Deep reasoning & writing" },
+      { id: "claude-sonnet-5@default", label: "Claude Sonnet 5", desc: "Deep reasoning and writing" },
     ],
   },
 ];
@@ -137,6 +137,7 @@ interface CustomModelSelectProps {
   deletedModels?: string[];
   onDeleteModel?: (modelId: string) => void;
   onRestoreModels?: () => void;
+  effortLabel?: string;
   align?: "left" | "right";
   dropUp?: boolean;
 }
@@ -148,7 +149,8 @@ export function CustomModelSelect({
   deletedModels = [],
   onDeleteModel,
   onRestoreModels,
-  align = "left",
+  effortLabel,
+  align = "right",
   dropUp = false,
 }: CustomModelSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -197,13 +199,13 @@ export function CustomModelSelect({
     }))
     .filter((group) => group.models.length > 0);
 
-  const getSelectedLabel = () => {
+  const selectedMeta = (() => {
     for (const group of tierConfigs) {
       const match = group.models.find((m) => m.id === value);
-      if (match) return match.label;
+      if (match) return { label: match.label, tier: group.shortTier };
     }
-    return value.split("/").pop() || value;
-  };
+    return { label: value.split("/").pop() || value, tier: "Balanced" };
+  })();
 
   return (
     <div className="relative inline-block text-left" ref={containerRef}>
@@ -211,27 +213,33 @@ export function CustomModelSelect({
         type="button"
         disabled={disabled}
         onClick={() => setIsOpen(!isOpen)}
-        className="h-8 px-2.5 rounded-lg text-xs font-medium text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70 transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+        className="pressable h-9 ps-3 pe-2.5 rounded-[10px] text-[15px] font-medium text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] flex items-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer min-w-0"
       >
-        <span className="truncate max-w-[160px]">{getSelectedLabel()}</span>
+        <span className="truncate max-w-[180px]">{selectedMeta.label}</span>
+        {effortLabel && (
+          <span className="hidden sm:inline text-[var(--color-ink-3)] font-normal">
+            ({effortLabel})
+          </span>
+        )}
         <ChevronDown
-          className={`w-3.5 h-3.5 text-neutral-400 transition-transform duration-150 ${
+          className={`w-4 h-4 text-[var(--color-ink-3)] transition-transform duration-150 ease-out ${
             isOpen ? "rotate-180" : ""
           }`}
         />
       </button>
 
+      {/* Concentric radii: outer rounded-[16px] with p-1.5 (6px) -> inner items rounded-[10px] */}
       {isOpen && (
         <div
-          className={`absolute ${align === "left" ? "left-0" : "right-0"} ${
-            dropUp ? "bottom-full mb-2" : "top-full mt-1.5"
-          } w-72 rounded-xl border border-neutral-200/90 dark:border-neutral-800 bg-white dark:bg-[#1c1c1a] shadow-lg z-50 overflow-hidden py-1`}
+          className={`menu-surface absolute ${align === "left" ? "left-0" : "right-0"} ${
+            dropUp ? "bottom-full mb-2" : "top-full mt-2"
+          } w-80 rounded-[16px] z-50 overflow-hidden p-1.5`}
         >
-          <div className="px-3 py-1.5 flex items-center justify-between border-b border-neutral-100 dark:border-neutral-800/80">
-            <span className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+          <div className="px-3 py-2 flex items-center justify-between border-b border-[var(--color-rule)] mb-1">
+            <span className="text-[13px] font-medium text-[var(--color-ink-3)]">
               Model
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               {deletedModels.length > 0 && onRestoreModels && (
                 <button
                   type="button"
@@ -239,7 +247,7 @@ export function CustomModelSelect({
                     e.stopPropagation();
                     onRestoreModels();
                   }}
-                  className="text-[11px] text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-200 underline cursor-pointer"
+                  className="text-[13px] text-[var(--color-signal)] hover:underline cursor-pointer"
                 >
                   Restore ({deletedModels.length})
                 </button>
@@ -248,18 +256,20 @@ export function CustomModelSelect({
                 type="button"
                 onClick={handleRefreshCatalog}
                 disabled={isRefreshing}
-                className="p-1 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors cursor-pointer"
-                title="Refresh available models"
+                className="p-1 rounded-md text-[var(--color-ink-3)] hover:text-[var(--color-ink)] cursor-pointer"
+                title="Refresh models"
               >
-                <RefreshCw className={`w-3 h-3 ${isRefreshing ? "animate-spin" : ""}`} />
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-[var(--color-signal)]" : ""}`}
+                />
               </button>
             </div>
           </div>
 
-          <div className="max-h-72 overflow-y-auto p-1">
+          <div className="max-h-80 overflow-y-auto space-y-2 py-0.5">
             {activeTiers.map((group) => (
-              <div key={group.tier} className="py-1">
-                <div className="px-2.5 py-1 text-[10px] uppercase tracking-wider font-medium text-neutral-400 dark:text-neutral-500">
+              <div key={group.tier} className="space-y-0.5">
+                <div className="px-3 py-1 text-[13px] font-medium text-[var(--color-ink-3)]">
                   {group.shortTier}
                 </div>
                 {group.models.map((m) => {
@@ -271,19 +281,19 @@ export function CustomModelSelect({
                         onChange(m.id);
                         setIsOpen(false);
                       }}
-                      className={`group/row flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                      className={`group/row flex items-center justify-between px-3 py-2 rounded-[10px] text-[15px] transition-colors duration-100 ease-out cursor-pointer ${
                         isSelected
-                          ? "bg-neutral-100 dark:bg-neutral-800 text-neutral-950 dark:text-neutral-50 font-medium"
-                          : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800/50"
+                          ? "bg-[var(--color-paper-3)] text-[var(--color-ink)] font-medium"
+                          : "text-[var(--color-ink)] hover:bg-[var(--color-paper-3)]/60"
                       }`}
                     >
                       <div className="min-w-0 pr-2">
                         <div className="truncate">{m.label}</div>
-                        <div className="text-[11px] text-neutral-400 dark:text-neutral-500 truncate">
+                        <div className="text-[13px] text-[var(--color-ink-3)] truncate">
                           {m.desc}
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {onDeleteModel && !isSelected && (
                           <button
                             type="button"
@@ -292,12 +302,12 @@ export function CustomModelSelect({
                               onDeleteModel(m.id);
                             }}
                             title="Hide model"
-                            className="opacity-0 group-hover/row:opacity-100 p-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                            className="opacity-0 group-hover/row:opacity-100 p-1 text-[var(--color-ink-3)] hover:text-[var(--color-ink)]"
                           >
-                            <EyeOff className="w-3 h-3" />
+                            <EyeOff className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {isSelected && <Check className="w-3.5 h-3.5 text-neutral-900 dark:text-neutral-100" />}
+                        {isSelected && <Check className="w-4 h-4 text-[var(--color-signal)]" />}
                       </div>
                     </div>
                   );
