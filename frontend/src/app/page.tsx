@@ -551,9 +551,15 @@ export default function Home() {
   };
 
   // Render Editorial Markdown + Section Outline
-  const { renderedReport, tocItems, wordCount, citationCount } = useMemo(() => {
+  const { renderedReport, tocItems, wordCount, citationCount, uniqueCitationCount } = useMemo(() => {
     if (!report) {
-      return { renderedReport: null, tocItems: [] as TocItem[], wordCount: 0, citationCount: 0 };
+      return {
+        renderedReport: null,
+        tocItems: [] as TocItem[],
+        wordCount: 0,
+        citationCount: 0,
+        uniqueCitationCount: 0,
+      };
     }
 
     const footnoteRegex = /<span class="footnote" data-source-id="([^"]+)">(.*?)<\/span>/g;
@@ -563,10 +569,16 @@ export default function Home() {
       .split(/\s+/)
       .filter(Boolean).length;
 
+    const hasStructuredSections = /^#\s+SECTION\s+\d+/im.test(report);
     const hasMultipleH1 = (report.match(/^#\s+/gm) || []).length >= 3;
-    const rawSections = hasMultipleH1 ? report.split(/(?=\n#\s)/) : report.split(/(?=\n#{1,2}\s)/);
+    const rawSections = hasStructuredSections
+      ? report.split(/(?=\n#\s+(?:SECTION\s+\d+|APPENDIX)\b)/i)
+      : hasMultipleH1
+      ? report.split(/(?=\n#\s)/)
+      : report.split(/(?=\n#{1,2}\s)/);
 
     const toc: TocItem[] = [];
+    const globalSources = new Set<string>();
     let md = "";
 
     rawSections.forEach((sec, idx) => {
@@ -595,8 +607,8 @@ export default function Home() {
         });
       }
 
+      const seenFootnotes = new Map<string, number>();
       const sectionFootnotes: { id: string; content: string; num: number }[] = [];
-      let lastId: string | null = null;
       let counter = 1;
 
       const anchored = headingMatch
@@ -604,7 +616,8 @@ export default function Home() {
             /^\s*(#{1,2})\s+(.+)$/m,
             (_, hashes, titleTxt) => {
               const needsPageBreak =
-                idx > 0 && (hashes === "#" || /SECTION\s*\d+|APPENDIX/i.test(titleTxt));
+                idx > 0 &&
+                (hasStructuredSections || hashes === "#" || /SECTION\s*\d+|APPENDIX/i.test(titleTxt));
               return `<div id="${secId}" class="scroll-mt-20${
                 needsPageBreak ? " print-section-start" : ""
               }"></div>\n\n${hashes} ${titleTxt}`;
@@ -613,10 +626,15 @@ export default function Home() {
         : sec;
 
       const processed = anchored.replace(footnoteRegex, (_m, id, content) => {
-        const display = id === lastId ? "<i>Ibid.</i>" : content;
-        lastId = id;
-        const n = counter++;
-        sectionFootnotes.push({ id, content: display, num: n });
+        const cleanContent = content.trim();
+        const dedupKey = `${id}::${cleanContent}`;
+        globalSources.add(dedupKey);
+        let n = seenFootnotes.get(dedupKey);
+        if (!n) {
+          n = counter++;
+          seenFootnotes.set(dedupKey, n);
+          sectionFootnotes.push({ id, content: cleanContent, num: n });
+        }
         return `<sup class="text-[var(--color-signal)] font-mono text-[12px] ml-0.5 select-none">[${n}]</sup>`;
       });
 
@@ -675,7 +693,13 @@ export default function Home() {
       </ReactMarkdown>
     );
 
-    return { renderedReport: element, tocItems: toc, wordCount: words, citationCount: cites.length };
+    return {
+      renderedReport: element,
+      tocItems: toc,
+      wordCount: words,
+      citationCount: cites.length,
+      uniqueCitationCount: globalSources.size,
+    };
   }, [report]);
 
   // Selection Tooltip
@@ -813,6 +837,28 @@ export default function Home() {
     navigator.clipboard.writeText(report);
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleExportPdf = () => {
+    const root = document.documentElement;
+    const wasDark = root.classList.contains("dark");
+    const prevTitle = document.title;
+    const prevBg = root.style.backgroundColor;
+
+    const restore = () => {
+      if (wasDark) root.classList.add("dark");
+      root.style.backgroundColor = prevBg;
+      document.title = prevTitle;
+    };
+
+    if (wasDark) root.classList.remove("dark");
+    root.style.backgroundColor = "#ffffff";
+    document.title = `Steward — ${activeTitle}`;
+
+    window.addEventListener("afterprint", restore, { once: true });
+    requestAnimationFrame(() => {
+      window.print();
+    });
   };
 
   return (
@@ -1105,12 +1151,7 @@ export default function Home() {
                   {status === "completed" && report && (
                     <button
                       type="button"
-                      onClick={() => {
-                        const prev = document.title;
-                        document.title = `Steward Audit - ${activeTitle}`;
-                        window.print();
-                        document.title = prev;
-                      }}
+                      onClick={handleExportPdf}
                       className="pressable h-9 ps-3 pe-3.5 rounded-[10px] text-[15px] text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-2)] flex items-center gap-2 cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
@@ -1532,91 +1573,58 @@ export default function Home() {
 
                   {/* Print Executive Cover Page (Page 1 Only) */}
                   <section className="hidden print:flex print-cover">
-                    <div>
-                      <div className="flex items-center justify-between pb-4 border-b border-[#d8d3c8]">
-                        <div className="flex items-center gap-2.5 text-[#141416]">
-                          <StewardMark className="w-6 h-6 text-[#141416]" />
-                          <span className="text-[15pt] font-semibold tracking-tight text-[#141416]">
-                            Steward
-                          </span>
-                        </div>
-                        <div className="text-right">
-                          <div className="font-mono text-[8.5pt] text-[#b86a12]">
-                            hellosteward.agency
-                          </div>
-                          <div className="text-[8pt] text-[#5f5b54]">
-                            Growth &amp; Conversion Forensic Dossier
-                          </div>
-                        </div>
+                    <div className="flex items-center justify-between pb-3.5 border-b border-[#e6e2da]">
+                      <div className="flex items-center gap-2 text-[#141416]">
+                        <StewardMark className="w-4 h-4 text-[#141416]" />
+                        <span className="text-[10.5pt] font-medium tracking-tight text-[#141416]">
+                          Steward
+                        </span>
                       </div>
-                      <div className="h-[2.5pt] w-20 bg-[#e89b3c] mt-[-1.5pt]" />
+                      <div className="text-[8.5pt] text-[#78746c]">
+                        {new Date().toLocaleDateString("en-US", {
+                          month: "long",
+                          day: "numeric",
+                          year: "numeric",
+                        })}
+                      </div>
                     </div>
 
                     <div className="my-auto py-8 space-y-6">
-                      <div className="space-y-3">
-                        <div className="text-[9.5pt] font-semibold tracking-[0.14em] uppercase text-[#b86a12]">
-                          Independent Product &amp; Funnel Audit
+                      <div className="space-y-2.5">
+                        <div className="text-[9pt] font-medium text-[#b86a12]">
+                          Growth &amp; Product Audit
                         </div>
-                        <h1 className="font-editorial text-[38pt] leading-[1.06] tracking-[-0.015em] font-normal text-[#141416]">
+                        <h1 className="font-editorial text-[34pt] leading-[1.08] tracking-[-0.015em] font-normal text-[#141416]">
                           {siteAudit?.resolved?.brand_name || activeTitle}
                         </h1>
-                        <p className="text-[11.5pt] leading-[1.55] text-[#4a4741] max-w-[44ch]">
-                          Evidence-led diagnostic of acquisition bottlenecks, monetization friction,
-                          customer sentiment, and highest-ROI revenue recovery levers.
+                        <p className="text-[10pt] leading-[1.55] text-[#524f49] max-w-[46ch]">
+                          Product funnel, pricing, customer sentiment, and conversion prioritization.
                         </p>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-6 py-4 border-y border-[#dedad2] text-[9pt]">
-                        <div>
-                          <div className="text-[7.5pt] uppercase tracking-[0.1em] text-[#7c776d] mb-1">
-                            Audit Date
-                          </div>
-                          <div className="font-semibold text-[#141416]">
-                            {new Date().toLocaleDateString("en-US", {
-                              month: "long",
-                              day: "numeric",
-                              year: "numeric",
-                            })}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[7.5pt] uppercase tracking-[0.1em] text-[#7c776d] mb-1">
-                            Verified Scope
-                          </div>
-                          <div className="font-semibold text-[#141416]">
-                            {wordCount > 0 ? `${wordCount.toLocaleString()} words` : "Full report"}
-                            {citationCount > 0 ? ` · ${citationCount} citations` : ""}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[7.5pt] uppercase tracking-[0.1em] text-[#7c776d] mb-1">
-                            Prepared By
-                          </div>
-                          <div className="font-semibold text-[#141416]">
-                            Hello Steward
-                          </div>
-                        </div>
+                      <div className="py-3 border-y border-[#e6e2da] flex flex-wrap items-center gap-6 text-[8.5pt] text-[#5f5b54] tabular-nums">
+                        {wordCount > 0 && <span>{wordCount.toLocaleString()} words</span>}
+                        {uniqueCitationCount > 0 && (
+                          <span>{uniqueCitationCount} verified sources</span>
+                        )}
+                        <span>Prepared by Hello Steward</span>
                       </div>
 
                       {tocItems.length > 0 && (
-                        <div className="pt-2 space-y-2">
-                          <div className="text-[8pt] uppercase tracking-[0.12em] font-semibold text-[#7c776d] mb-2">
+                        <div className="pt-1">
+                          <div className="text-[8pt] font-medium text-[#7c776d] mb-2">
                             Contents
                           </div>
                           <div className="divide-y divide-[#ece8e0] border-t border-b border-[#ece8e0]">
                             {tocItems.map((item) => (
                               <div
                                 key={item.id}
-                                className="py-2 flex items-baseline justify-between gap-4 text-[9.5pt]"
+                                className="py-1.5 flex items-baseline gap-3.5 text-[9pt]"
                               >
-                                <div className="flex items-baseline gap-3 min-w-0">
-                                  <span className="font-mono text-[8.5pt] font-semibold text-[#b86a12] w-6 shrink-0">
-                                    {item.numLabel}
-                                  </span>
-                                  <span className="text-[#141416] font-medium">
-                                    {item.fullTitle}
-                                  </span>
-                                </div>
+                                <span className="font-mono text-[8pt] font-medium text-[#b86a12] w-5 shrink-0">
+                                  {item.numLabel}
+                                </span>
+                                <span className="text-[#141416]">{item.fullTitle}</span>
                               </div>
                             ))}
                           </div>
@@ -1624,9 +1632,9 @@ export default function Home() {
                       )}
                     </div>
 
-                    <div className="pt-4 border-t border-[#dedad2] flex items-center justify-between text-[8pt] text-[#6b665e]">
-                      <span>Confidential — Prepared exclusively for executive &amp; growth leadership</span>
-                      <span className="font-mono text-[#141416]">{activeTitle}</span>
+                    <div className="pt-3 border-t border-[#e6e2da] flex items-center justify-between text-[8pt] text-[#9a968e]">
+                      <span className="font-mono">hellosteward.agency</span>
+                      <span>Confidential</span>
                     </div>
                   </section>
 
@@ -1649,12 +1657,10 @@ export default function Home() {
                   {/* Print Viewport Visual Appendix */}
                   {siteAudit?.screenshots && siteAudit.screenshots.length > 0 && (
                     <section className="hidden print:block print-section-start">
-                      <h1
-                        className="font-editorial text-[21pt] leading-[1.16] text-[#111113] border-t-2 border-[#e89b3c] pt-[9pt] mb-[12pt]"
-                      >
-                        VISUAL APPENDIX: Captured Live Product Viewports
+                      <h1 className="font-editorial text-[19pt] leading-[1.18] text-[#111113] border-t border-[#d8d3c8] pt-[8pt] mb-[11pt]">
+                        Product Viewport Captures
                       </h1>
-                      <p className="text-[9.5pt] text-[#383530] mb-[14pt] leading-[1.55]">
+                      <p className="text-[9.2pt] text-[#524f49] mb-[12pt] leading-[1.55]">
                         Headless browser captures recorded during live target-site inspection for{" "}
                         <strong className="text-[#141416]">{activeTitle}</strong>.
                       </p>
@@ -1662,15 +1668,15 @@ export default function Home() {
                         {siteAudit.screenshots.map((shot) => (
                           <figure
                             key={shot.filename}
-                            className="break-inside-avoid border border-[#dedad2] rounded-[4pt] overflow-hidden bg-[#faf9f6]"
+                            className="break-inside-avoid border border-[#e6e2da] rounded-[3pt] overflow-hidden bg-[#faf9f6]"
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
                               src={shot.data_url}
                               alt={shot.label}
-                              className="w-full h-auto max-h-[82mm] object-cover object-top"
+                              className="w-full h-auto max-h-[80mm] object-cover object-top"
                             />
-                            <figcaption className="px-2.5 py-1.5 text-[8pt] font-medium text-[#383530] border-t border-[#e4e0d8] bg-white">
+                            <figcaption className="px-2.5 py-1.5 text-[7.8pt] text-[#524f49] border-t border-[#e6e2da] bg-white">
                               {shot.label}
                             </figcaption>
                           </figure>
