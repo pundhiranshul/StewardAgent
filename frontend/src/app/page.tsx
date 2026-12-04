@@ -60,6 +60,7 @@ type TocItem = {
   id: string;
   numLabel: string;
   shortTitle: string;
+  fullTitle: string;
 };
 
 const SAMPLE_DOMAINS = ["cal.com", "linear.app", "stripe.com"];
@@ -590,6 +591,7 @@ export default function Home() {
           id: secId,
           numLabel,
           shortTitle: cleanTitle.length > 34 ? cleanTitle.slice(0, 34) + "…" : cleanTitle,
+          fullTitle: cleanTitle,
         });
       }
 
@@ -600,7 +602,13 @@ export default function Home() {
       const anchored = headingMatch
         ? sec.replace(
             /^\s*(#{1,2})\s+(.+)$/m,
-            (_, hashes, titleTxt) => `<div id="${secId}" class="scroll-mt-20"></div>\n\n${hashes} ${titleTxt}`
+            (_, hashes, titleTxt) => {
+              const needsPageBreak =
+                idx > 0 && (hashes === "#" || /SECTION\s*\d+|APPENDIX/i.test(titleTxt));
+              return `<div id="${secId}" class="scroll-mt-20${
+                needsPageBreak ? " print-section-start" : ""
+              }"></div>\n\n${hashes} ${titleTxt}`;
+            }
           )
         : sec;
 
@@ -616,7 +624,7 @@ export default function Home() {
 
       if (sectionFootnotes.length > 0) {
         md +=
-          '\n\n<div class="not-prose mt-8 mb-12 pt-4 border-t border-[var(--color-rule)] space-y-1.5 text-[13.5px] leading-relaxed text-[var(--color-ink-3)]">\n';
+          '\n\n<div class="not-prose print-footnotes mt-8 mb-12 pt-4 border-t border-[var(--color-rule)] space-y-1.5 text-[13.5px] leading-relaxed text-[var(--color-ink-3)]">\n';
         sectionFootnotes.forEach((fn) => {
           md += `<div><span class="font-mono text-[var(--color-signal)] mr-2">[${fn.num}]</span>${fn.content}</div>\n`;
         });
@@ -1013,7 +1021,7 @@ export default function Home() {
       )}
 
       {/* Main Content */}
-      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden print:h-auto print:overflow-visible">
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden print:block print:h-auto print:overflow-visible">
         {/* Authentic Hello Steward Masthead */}
         <header className="w-full shrink-0 border-b border-[var(--color-rule)] print:hidden">
           <div className="max-w-[1140px] mx-auto h-16 px-5 sm:px-10 flex items-center justify-between gap-4">
@@ -1410,9 +1418,9 @@ export default function Home() {
         {/* REPORT VIEW — Generous 18px Long-Document Dossier */}
         {(status === "running" || status === "completed") && (
           <div className="flex-1 min-h-0 flex overflow-hidden print:block print:h-auto print:overflow-visible">
-            <div className="flex-1 min-w-0 h-full overflow-y-auto print:overflow-visible">
+            <div className="flex-1 min-w-0 h-full overflow-y-auto print:h-auto print:overflow-visible">
               <div className="max-w-[1140px] mx-auto px-5 sm:px-10 py-10 sm:py-14 print:px-0 print:py-0 print:max-w-none">
-                <div className="max-w-[800px]">
+                <div className="max-w-[800px] print:max-w-none">
                   {/* Meta & Telemetry Strip */}
                   <div className="mb-10 pb-4 border-b border-[var(--color-rule)] space-y-4 print:hidden">
                     <div className="flex flex-wrap items-center justify-between gap-3 text-[15px] text-[var(--color-ink-2)] tabular-nums">
@@ -1522,25 +1530,110 @@ export default function Home() {
                     )}
                   </div>
 
-                  {/* Print Header */}
-                  <div className="hidden print:flex items-baseline justify-between pb-4 mb-8 border-b border-black/15">
+                  {/* Print Executive Cover Page (Page 1 Only) */}
+                  <section className="hidden print:flex print-cover">
                     <div>
-                      <div className="text-xl font-semibold">Steward Growth Audit</div>
-                      <div className="text-sm text-black/60">{activeTitle}</div>
+                      <div className="flex items-center justify-between pb-4 border-b border-[#d8d3c8]">
+                        <div className="flex items-center gap-2.5 text-[#141416]">
+                          <StewardMark className="w-6 h-6 text-[#141416]" />
+                          <span className="text-[15pt] font-semibold tracking-tight text-[#141416]">
+                            Steward
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-mono text-[8.5pt] text-[#b86a12]">
+                            hellosteward.agency
+                          </div>
+                          <div className="text-[8pt] text-[#5f5b54]">
+                            Growth &amp; Conversion Forensic Dossier
+                          </div>
+                        </div>
+                      </div>
+                      <div className="h-[2.5pt] w-20 bg-[#e89b3c] mt-[-1.5pt]" />
                     </div>
-                    <div className="text-sm text-black/60">
-                      {new Date().toLocaleDateString("en-US", {
-                        month: "long",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
+
+                    <div className="my-auto py-8 space-y-6">
+                      <div className="space-y-3">
+                        <div className="text-[9.5pt] font-semibold tracking-[0.14em] uppercase text-[#b86a12]">
+                          Independent Product &amp; Funnel Audit
+                        </div>
+                        <h1 className="font-editorial text-[38pt] leading-[1.06] tracking-[-0.015em] font-normal text-[#141416]">
+                          {siteAudit?.resolved?.brand_name || activeTitle}
+                        </h1>
+                        <p className="text-[11.5pt] leading-[1.55] text-[#4a4741] max-w-[44ch]">
+                          Evidence-led diagnostic of acquisition bottlenecks, monetization friction,
+                          customer sentiment, and highest-ROI revenue recovery levers.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-6 py-4 border-y border-[#dedad2] text-[9pt]">
+                        <div>
+                          <div className="text-[7.5pt] uppercase tracking-[0.1em] text-[#7c776d] mb-1">
+                            Audit Date
+                          </div>
+                          <div className="font-semibold text-[#141416]">
+                            {new Date().toLocaleDateString("en-US", {
+                              month: "long",
+                              day: "numeric",
+                              year: "numeric",
+                            })}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[7.5pt] uppercase tracking-[0.1em] text-[#7c776d] mb-1">
+                            Verified Scope
+                          </div>
+                          <div className="font-semibold text-[#141416]">
+                            {wordCount > 0 ? `${wordCount.toLocaleString()} words` : "Full report"}
+                            {citationCount > 0 ? ` · ${citationCount} citations` : ""}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[7.5pt] uppercase tracking-[0.1em] text-[#7c776d] mb-1">
+                            Prepared By
+                          </div>
+                          <div className="font-semibold text-[#141416]">
+                            Hello Steward
+                          </div>
+                        </div>
+                      </div>
+
+                      {tocItems.length > 0 && (
+                        <div className="pt-2 space-y-2">
+                          <div className="text-[8pt] uppercase tracking-[0.12em] font-semibold text-[#7c776d] mb-2">
+                            Contents
+                          </div>
+                          <div className="divide-y divide-[#ece8e0] border-t border-b border-[#ece8e0]">
+                            {tocItems.map((item) => (
+                              <div
+                                key={item.id}
+                                className="py-2 flex items-baseline justify-between gap-4 text-[9.5pt]"
+                              >
+                                <div className="flex items-baseline gap-3 min-w-0">
+                                  <span className="font-mono text-[8.5pt] font-semibold text-[#b86a12] w-6 shrink-0">
+                                    {item.numLabel}
+                                  </span>
+                                  <span className="text-[#141416] font-medium">
+                                    {item.fullTitle}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
+
+                    <div className="pt-4 border-t border-[#dedad2] flex items-center justify-between text-[8pt] text-[#6b665e]">
+                      <span>Confidential — Prepared exclusively for executive &amp; growth leadership</span>
+                      <span className="font-mono text-[#141416]">{activeTitle}</span>
+                    </div>
+                  </section>
 
                   {/* Editorial Report Body */}
                   <article ref={reportRef} onMouseUp={handleMouseUp}>
                     {report ? (
-                      <div className="editorial-prose max-w-[68ch]">{renderedReport}</div>
+                      <div className="editorial-prose max-w-[68ch] print:max-w-none">{renderedReport}</div>
                     ) : (
                       <div className="py-24 space-y-2">
                         <p className="text-[24px] font-semibold tracking-tight text-[var(--color-ink)]">
@@ -1552,6 +1645,39 @@ export default function Home() {
                       </div>
                     )}
                   </article>
+
+                  {/* Print Viewport Visual Appendix */}
+                  {siteAudit?.screenshots && siteAudit.screenshots.length > 0 && (
+                    <section className="hidden print:block print-section-start">
+                      <h1
+                        className="font-editorial text-[21pt] leading-[1.16] text-[#111113] border-t-2 border-[#e89b3c] pt-[9pt] mb-[12pt]"
+                      >
+                        VISUAL APPENDIX: Captured Live Product Viewports
+                      </h1>
+                      <p className="text-[9.5pt] text-[#383530] mb-[14pt] leading-[1.55]">
+                        Headless browser captures recorded during live target-site inspection for{" "}
+                        <strong className="text-[#141416]">{activeTitle}</strong>.
+                      </p>
+                      <div className="grid grid-cols-2 gap-4">
+                        {siteAudit.screenshots.map((shot) => (
+                          <figure
+                            key={shot.filename}
+                            className="break-inside-avoid border border-[#dedad2] rounded-[4pt] overflow-hidden bg-[#faf9f6]"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={shot.data_url}
+                              alt={shot.label}
+                              className="w-full h-auto max-h-[82mm] object-cover object-top"
+                            />
+                            <figcaption className="px-2.5 py-1.5 text-[8pt] font-medium text-[#383530] border-t border-[#e4e0d8] bg-white">
+                              {shot.label}
+                            </figcaption>
+                          </figure>
+                        ))}
+                      </div>
+                    </section>
+                  )}
                 </div>
               </div>
             </div>
